@@ -10,6 +10,7 @@ use App\Models\Role;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -69,7 +70,7 @@ class EmployeeAccountController extends Controller
             'password'             => $temporary,   // hashed by the model cast
             'employee_id'          => $employee->id,
             'role_id'              => $data['role_id'],
-            'department_id'        => $data['department_id'] ?: $employee->department_id,
+            'department_id'        => ($data['department_id'] ?? null) ?: $employee->department_id,
             'is_active'            => true,
             'must_change_password' => true,
         ]);
@@ -104,8 +105,10 @@ class EmployeeAccountController extends Controller
         return view('hr.account-edit', [
             'employee' => $employee,
             'account' => $user,
-            'roles' => $this->assignableRoles($request->user()),
-            'departments' => Department::where('level', 'department')->where('is_active', true)->orderBy('name')->get(),
+            'roles' => $this->assignableRoles($request->user(), $user->role_id),
+            'departments' => Department::where('level', 'department')->where(fn ($q) => $q->where('is_active', true)->orWhere('id', $user->department_id))->orderBy('name')->get(),
+            'additional' => $user->roles->where('id', '!=', $user->role_id)->pluck('name')
+                ->merge($user->departments->where('id', '!=', $user->department_id)->pluck('name')),
         ]);
     }
 
@@ -114,18 +117,26 @@ class EmployeeAccountController extends Controller
         $user = $employee->user;
         abort_unless($user, 404, 'This employee has no login.');
         $this->assertOutranks($request->user(), $user);
-        $assignable = $this->assignableRoles($request->user())->pluck('id');
+        $assignable = $this->assignableRoles($request->user(), $user->role_id)->pluck('id');
         $data = $request->validate([
             'email' => ['nullable', 'email', 'max:190', Rule::unique('users', 'email')->ignore($user->id)],
             'role_id' => ['required', Rule::in($assignable)],
             'department_id' => ['nullable', 'exists:departments,id'],
+            'remove_additional' => ['nullable', 'boolean'],
         ]);
-        $before = $user->only(['username', 'email', 'role_id', 'department_id']);
+        $removeAdditional = (bool) ($data['remove_additional'] ?? false);
+        unset($data['remove_additional']);
+        $snapshot = fn () => $user->only(['username', 'email', 'role_id', 'department_id'])
+            + ['roles_held' => $user->roleIds(), 'departments_held' => $user->departmentIds()];
+        $before = $snapshot();
         $data['email'] = $data['email'] ?: null;
-        $data['department_id'] = $data['department_id'] ?: $employee->department_id;
-        $user->update($data);
+        $data['department_id'] = ($data['department_id'] ?? null) ?: $employee->department_id;
+        DB::transaction(function () use ($user, $data, $before, $removeAdditional) {
+            $user->update($data);
+            $user->dropReplacedAccess($before['role_id'], $before['department_id'], $removeAdditional);
+        });
 
-        AuditLog::record('worker_account_updated', $user, "Updated login '{$user->username}' for {$employee->fullName()}.", $before, $user->only(array_keys($before)), 'hr');
+        AuditLog::record('worker_account_updated', $user, "Updated login '{$user->username}' for {$employee->fullName()}.", $before, $snapshot(), 'hr');
 
         return redirect()->route('employees.show', $employee)->with('status', 'Worker login details updated.');
     }
@@ -168,6 +179,9 @@ class EmployeeAccountController extends Controller
         $this->assertOutranks($request->user(), $user);
 
         abort_if($user->id === $request->user()->id, 403, 'You cannot disable your own account.');
+        if (! $user->is_active && $employee->status !== 'active') {
+            return back()->withErrors(['status' => 'This worker is suspended or has left. Set their status to Active before enabling the login.']);
+        }
 
         $user->forceFill([
             'is_active'             => ! $user->is_active,
@@ -187,10 +201,10 @@ class EmployeeAccountController extends Controller
 
     /* ---------------------------------------------------------------- */
 
-    /** Roles strictly junior to the signed-in user. Superusers see all. */
-    private function assignableRoles(User $actor)
+    /** Roles strictly junior to the signed-in user. Superusers see all. A held role stays listed even while switched off. */
+    private function assignableRoles(User $actor, ?int $held = null)
     {
-        $roles = Role::where('is_active', true)->orderBy('rank')->orderBy('name');
+        $roles = Role::where(fn ($q) => $q->where('is_active', true)->orWhere('id', $held))->orderBy('rank')->orderBy('name');
 
         if ($actor->isSuperuser()) {
             return $roles->get();
@@ -217,7 +231,7 @@ class EmployeeAccountController extends Controller
         }
 
         $mine   = $actor->role?->rank ?? 999;
-        $theirs = $target->role?->rank ?? 999;
+        $theirs = $target->effectiveRank(); // the most senior role held, not only the main one
 
         abort_if($theirs <= $mine, 403,
             'You cannot change an account at or above your own level.');

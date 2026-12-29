@@ -26,7 +26,7 @@
 --}}
 
 {{-- Just a Back button: the screen name and batch line were removed at the user's request. --}}
-<div class="entry-head entry-head--back"><a class="btn btn--quiet btn--inline entry-back" href="{{ route('daily.index') }}">&larr; Back</a></div>
+<div class="entry-head entry-head--back"><a class="btn btn--quiet btn--inline entry-back" href="{{ route('daily.index', ['house' => $selectedHouse->id]) }}">&larr; Back</a></div>
 
 @if ($errors->any())
     <div class="notice notice--alarm">{{ $errors->first() }}</div>
@@ -49,8 +49,9 @@
     <p class="ask-hint">Count full trays first, then the loose eggs left over.</p>
 
     @foreach ($likely as $grade)
-        <div class="counter-card">
+        <div class="counter-card egg-card egg-card--{{ $loop->iteration }}">
             <div class="counter-head">
+                @include('poultry.daily._egg_size', ['position' => $loop->iteration, 'count' => $loop->count])
                 <strong>{{ $grade->name }}</strong>
                 @if ($grade->min_weight_g)
                     <span>{{ $grade->weightRange() }}</span>
@@ -83,7 +84,7 @@
 
     {{-- The farm records one damaged category; the cause of damage is not an egg grade. --}}
     <details class="fold">
-        <summary>Any damaged eggs?</summary>
+        <summary><svg class="egg-cracked" viewBox="0 0 44 58" fill="none" aria-hidden="true"><path d="M22 3C33 3 42 22 42 35A20 20 0 0 1 2 35C2 22 11 3 22 3Z"/><path d="m3 29 9 6 6-9 8 11 6-9 9 5"/></svg>Any damaged eggs?</summary>
 
         @foreach ($defects as $grade)
             <div class="counter-card counter-card--defect">
@@ -116,7 +117,7 @@
 
     <div class="ask">
         <p class="ask-q">House daily measurements</p>
-        <p class="ask-hint">House: {{ $batch->house ?: $batch->code }}. Leave a measurement empty when it was not taken.</p>
+        <p class="ask-hint">{{ $selectedHouse->house_number }}. Leave a measurement empty when it was not taken.</p>
         <div class="form-grid">
             <div class="field"><label>Egg mass (g)</label><input type="number" name="egg_mass_g" value="{{ old('egg_mass_g') }}" min="0" step="0.01" inputmode="decimal"></div>
             <div class="field"><label>Bird weight (kg)</label><input type="number" name="bird_weight_kg" value="{{ old('bird_weight_kg') }}" min="0" step="0.01" inputmode="decimal"></div>

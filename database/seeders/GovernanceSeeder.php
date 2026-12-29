@@ -82,6 +82,7 @@ class GovernanceSeeder extends Seeder
         // every flock rather than one section's.
         $deptIds = DB::table('departments')
             ->where('level', 'department')
+            ->where('code', '!=', 'garden') // keeps to its own pages: GardenDepartmentSeeder
             ->where('is_active', true)
             ->pluck('id');
 

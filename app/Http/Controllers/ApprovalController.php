@@ -138,9 +138,17 @@ class ApprovalController extends Controller
                     default => 'ceo_reviewed',
                 };
                 $approval->approvable->update(['status'=>$payrollStatus]);
+                if ($isFinalApproval) {
+                    $settlement = app(\App\Services\PayrollSettlement::class);
+                    $settlement->closeZeroPayLines($approval->approvable);
+                    $settlement->refreshStatus($approval->approvable, $request->user()->id);
+                }
             }
             if ($approval->approvable instanceof Sale) {
                 $approval->approvable->update(['approval_status'=>$data['decision']==='rejected' ? 'rejected' : ($isFinalApproval ? 'approved' : 'pending')]);
+                if ($data['decision'] === 'rejected') {
+                    app(\App\Services\InternalUseCancellation::class)->cancel($approval->approvable, $data['decision_note'], $request->user()->id);
+                }
             }
 
             AuditLog::record('approval_decided', $approval,

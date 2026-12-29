@@ -41,6 +41,7 @@ RUN composer install \
     && mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache \
     && chown -R www-data:www-data storage bootstrap/cache
 
+COPY docker/uploads.ini /usr/local/etc/php/conf.d/uploads.ini
 COPY docker/nginx.conf /etc/nginx/nginx.conf
 COPY docker/supervisord.conf /etc/supervisord.conf
 COPY docker/start-render.sh /usr/local/bin/start-render

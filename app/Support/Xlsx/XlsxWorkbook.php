@@ -70,7 +70,7 @@ class XlsxWorkbook
         $merge = function ($row) use (&$merges, $columns) {
             if ($columns > 1) $merges[] = 'A'.$row.':'.$this->col($columns - 1).$row;
         };
-        $merge($line([[self::S_COMPANY, 'BROOKS AGRO FARM LIMITED']]));
+        $merge($line([[self::S_COMPANY, mb_strtoupper(config('farm.saved_name') ?? 'Brooks Agro Farm Limited')]]));
         $merge($line([[self::S_TITLE, (string) ($sheet['title'] ?? 'Report')]]));
         if (! empty($sheet['subtitle'])) $merge($line([[self::S_META, (string) $sheet['subtitle']]]));
         foreach ($sheet['meta'] ?? [] as $meta) $merge($line([[self::S_META, (string) $meta]]));

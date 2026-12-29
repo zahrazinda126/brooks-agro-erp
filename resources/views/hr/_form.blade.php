@@ -245,6 +245,8 @@
                     </option>
                 @endforeach
             </select>
+            @error('status')<p class="field-error">{{ $message }}</p>@enderror
+            <small class="field-hint">Suspended or Left also disables their login.</small>
         </div>
     </div>
 </div>

@@ -198,14 +198,6 @@ class AccountingController extends Controller
         ]);
     }
 
-    public function storeBudget(Request $request): RedirectResponse
-    {
-        abort_unless($request->user()->canDo('budget', 'create'), 403);
-        $data=$request->validate(['category'=>['required','string','max:120'],'item'=>['required','string','max:160'],'unit'=>['nullable','string','max:40'],'quantity'=>['required','numeric','min:0.01'],'unit_price'=>['required','numeric','min:0'],'period_start'=>['required','date'],'period_end'=>['required','date','after_or_equal:period_start'],'notes'=>['nullable','string','max:1000']]); $data['planned_amount']=$data['quantity']*$data['unit_price'];
-        abort_if(Budget::where('period_start', $data['period_start'])->where('status', '!=', 'draft')->exists(), 422, 'An approved or submitted budget cannot be changed.');
-        Budget::create($data+['department_id'=>$this->financeDepartmentId(),'category'=>'Finance & Accounting','recorded_by'=>$request->user()->id]); return back()->with('status','Finance budget line recorded.');
-    }
-
     public function updateBudget(Request $request, Budget $budget): RedirectResponse
     {
         $roleCodes = $request->user()->roles->pluck('code')->push($request->user()->role?->code)->filter()->unique();
@@ -235,17 +227,6 @@ class AccountingController extends Controller
         return back()->with('status','Budget line adjusted and recorded in the audit trail.');
     }
 
-    public function updateWeeklyBudget(Request $request): RedirectResponse
-    {
-        abort_unless($request->user()->canDo('budget', 'edit'), 403);
-        $data=$request->validate(['lines'=>['required','array'],'lines.*.quantity'=>['required','numeric','min:0'],'lines.*.unit_price'=>['required','numeric','min:0']]);
-        $budgets = Budget::whereIn('id', array_keys($data['lines']))->get()->keyBy('id');
-        if ($budgets->count() !== count($data['lines']) || $budgets->contains(fn (Budget $budget) => $budget->status !== 'draft' || $budget->department_id !== $this->financeDepartmentId())) {
-            return back()->withErrors(['budget'=>'Finance can edit only its own department draft.']);
-        }
-        foreach($data['lines'] as $id=>$line) { $budgets[$id]->update(['quantity'=>$line['quantity'],'unit_price'=>$line['unit_price'],'planned_amount'=>(float)$line['quantity']*(float)$line['unit_price']]); }
-        return back()->with('status','Weekly budget saved.');
-    }
     public function submitBudget(Request $request): RedirectResponse
     {
         abort_unless($request->user()->canDo('budget', 'edit'), 403);
@@ -302,17 +283,6 @@ class AccountingController extends Controller
         return redirect()->route('finance.budgets.index', ['week'=>$start])
             ->with('status', 'Budget reopened as a draft. Correct the rejected items, save, and submit it for approval again.');
     }
-
-    public function seedWeeklyBudget(Request $request): RedirectResponse
-    {
-        abort(403, 'Production templates must be prepared by the Production department.');
-        abort_unless($request->user()->canDo('budget', 'create'), 403); $template=$request->validate(['template'=>['required','in:kituntu,nti']])['template']; $start=now()->startOfWeek()->toDateString(); $end=now()->endOfWeek()->toDateString(); abort_if(Budget::where('period_start',$start)->where('status','!=','draft')->exists(), 422, 'An approved or submitted budget cannot be changed.');
-        $items=$template==='kituntu' ? [['Kituntu Tomato Garden','Mancozeb','kgs',20,17500],['Kituntu Tomato Garden','Coppermate','kgs',6,32000],['Kituntu Tomato Garden','Mistress','kgs',6,40000],['Kituntu Tomato Garden','Green Miracle','litres',6,30000],['Kituntu Tomato Garden','Iron Force','litres',3,23000],['Kituntu Tomato Garden','Labour for cutting mulches','trips',1,1000000],['Kituntu Tomato Garden','Transport for Kalimbwe','trip',1,150000],['Kituntu Tomato Garden','Drums','pcs',10,100000],['Kituntu Tomato Garden','Cabbage seeds','sachets',1,85000],['Kituntu Passion Fruits','Enkoddo','pcs',1000,3000],['Kituntu Passion Fruits','Biocure','litres',10,23000],['Kituntu Passion Fruits','Nimbercidine','litres',10,32000],['Kituntu Passion Fruits','NPK 17','bags',5,150000],['Kituntu Passion Fruits','CAN','bags',2,150000],['Kituntu Passion Fruits','Winner','bags',1.5,185000],['Kituntu Passion Fruits','Power','bags',1,190000]] : [['NTI Goat Unit','Fuel for the machine','litres',4,8750],['NTI Goat Unit','Mineral block','blocks',4,10000],['NTI Goat Unit','Gloves','bottle',1,26000],['NTI Goat Unit','Maize stalk transportation','trips',3,50000],['NTI Goat Unit','Penstrep','bottle',1,15000],['NTI Dogs Unit','Dog porridge','kgs',50,2000],['NTI Dogs Unit','Classic Milk','box',1,38000],['NTI Dogs Unit','Bravo Puppy feeds','box',25,10000],['NTI Dogs Unit','Disinfectant','5 litre jerrycan',1,60000],['NTI Dogs Unit','Liquid soap','jerrycan',1,30000]];
-        foreach($items as [$category,$item,$unit,$quantity,$price]) Budget::create(['category'=>$category,'item'=>$item,'unit'=>$unit,'quantity'=>$quantity,'unit_price'=>$price,'planned_amount'=>$quantity*$price,'period_start'=>$start,'period_end'=>$end,'recorded_by'=>$request->user()->id]); return back()->with('status','Weekly budget template loaded. Edit prices, remove unneeded lines, or add exceptions.');
-    }
-    public function destroyBudget(Request $request, Budget $budget): RedirectResponse { abort_unless($request->user()->canDo('budget','edit') || $request->user()->canDo('budget','delete'),403); abort_unless($budget->status === 'draft' && $budget->department_id === $this->financeDepartmentId(), 403, 'Finance cannot remove another department’s draft.'); $budget->delete(); return back()->with('status','Budget item removed.'); }
-
-    private function financeDepartmentId(): ?int { return Department::where('code','finance')->value('id'); }
 
     public function assets(Request $request): View
     {

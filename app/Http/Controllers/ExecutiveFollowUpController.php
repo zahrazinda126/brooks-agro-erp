@@ -78,7 +78,7 @@ class ExecutiveFollowUpController extends Controller
             ? $service->toAudience($scope,$subject,$body,$request->user()->id,route('directives.index',absolute:false))
             : (int)(bool)$service->toUser($assignedTo,$subject,$body,'directive',$request->user()->id,route('directives.index',absolute:false));
         $service->toUser($directive->directed_by,'Directive delivered: '.$directive->title,'The PA forwarded this directive to '.$recipientLabel.' ('.$recipientCount.' '.str('recipient')->plural($recipientCount).').','workflow',$request->user()->id,route('directives.index',absolute:false));
-        $service->toRole('ceo','PA forwarded directive: '.$directive->title,'The directive was forwarded to '.$recipientLabel.' by '.$request->user()->displayName().'.','workflow',$request->user()->id,route('directives.index',absolute:false));
+        $service->toRole('ceo','PA forwarded directive: '.$directive->title,'The directive was forwarded to '.$recipientLabel.' by '.$request->user()->displayName().'.',$request->user()->id,route('directives.index',absolute:false));
         return back()->with('status','Directive forwarded to '.$recipientLabel.' and '.$recipientCount.' '.str('recipient')->plural($recipientCount).' notified.');
     }
 

@@ -124,6 +124,7 @@ class MonitorTasks
                 $pages[] = [$label, 'operations.units.index', ['unit' => 'garden', 'type' => $type]];
             }
             $pages[] = ['Report', 'operations.units.report', ['unit' => 'garden']];
+            if (\App\Http\Controllers\Operations\GardenReportController::mayRead($user)) $pages[] = ['Agronomist reports', 'garden-reports.index', []];
 
             return $pages;
         }

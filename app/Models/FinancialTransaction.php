@@ -92,6 +92,27 @@ class FinancialTransaction extends Model
         return $this->source === 'finance_entry' && ! $this->reversed_at && ! $this->reversal_of_id;
     }
 
+    /** Post an equal and opposite entry and mark this one reversed. The original is kept. */
+    public function reverseEntry(string $reason, int $userId, ?string $date = null): self
+    {
+        $reversal = static::create(collect($this->getAttributes())
+            ->only(['type', 'transaction_category', 'account_group', 'entry_account', 'sub_account', 'finance_account_id', 'department_id', 'cost_centre', 'account', 'counterparty', 'recipient_account', 'payment_method'])
+            ->all() + [
+                'transaction_date' => $date ?? now()->toDateString(),
+                'amount' => -1 * (float) $this->amount,
+                'quantity' => $this->quantity !== null ? -1 * (float) $this->quantity : null,
+                'unit_price' => $this->unit_price,
+                'reference' => mb_substr('REV-'.($this->reference ?: $this->id), 0, 80),
+                'description' => mb_substr('Reversal of entry #'.$this->id.': '.$reason, 0, 1000),
+                'recorded_by' => $userId,
+                'source' => 'reversal',
+                'reversal_of_id' => $this->id,
+            ]);
+        $this->update(['reversed_at' => now(), 'reversed_by' => $userId, 'reversal_reason' => $reason]);
+
+        return $reversal;
+    }
+
     public function department(): BelongsTo
     {
         return $this->belongsTo(Department::class);

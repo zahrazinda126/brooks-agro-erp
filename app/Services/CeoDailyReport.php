@@ -32,7 +32,7 @@ class CeoDailyReport
     {
         return [
             'total' => Employee::where('status', 'active')->count(),
-            'present' => DB::table('employee_records')->where('type', 'attendance')->whereDate('recorded_on', $day)->distinct()->count('employee_id'),
+            'present' => \App\Models\EmployeeRecord::attended()->whereDate('recorded_on', $day)->distinct()->count('employee_id'),
         ];
     }
 

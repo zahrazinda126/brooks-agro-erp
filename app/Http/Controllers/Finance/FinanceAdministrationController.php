@@ -26,31 +26,43 @@ class FinanceAdministrationController extends Controller
             'finance-imports'=>DB::table('finance_import_batches')->latest()->get(),
             'audit'=>$this->auditTrail($request),
         };
-        return view('finance.administration.index',['screen'=>$screen,'title'=>self::TITLES[$screen],'items'=>$items]+($screen==='audit'?$this->auditFilterOptions():[]));
+        return view('finance.administration.index',['screen'=>$screen,'title'=>self::TITLES[$screen],'items'=>$items]+($screen==='audit'?$this->auditFilterOptions($request):[]));
     }
 
     private const AUDIT_MODULES = ['finance', 'transactions', 'budget', 'assets', 'purchases', 'approvals', 'payables'];
 
-    /** Finance audit trail, narrowed by dates, person, area, action and a search of the details. */
+    /** Sign-ins, accounts and permissions, as opposed to farm and finance records. */
+    private const ACCESS_EVENTS = ['login', 'logout', 'login_failed', 'login_blocked', 'account_locked', 'account_disabled', 'password_changed', 'password_reset', 'role_permissions_updated', 'worker_account_updated', 'login_renamed_to_staff_number', 'system_switch', 'setting_updated'];
+
+    /** Audit trail, narrowed by dates, person, area, action and a search of the details. */
     private function auditTrail(Request $request)
     {
-        $f = $request->validate(['from' => ['nullable', 'date'], 'to' => ['nullable', 'date'], 'user' => ['nullable', 'integer'], 'module' => ['nullable', 'string', 'max:40'], 'event' => ['nullable', 'string', 'max:80'], 'q' => ['nullable', 'string', 'max:120']]);
-        return AuditLog::with('user:id,name,username')->whereIn('module_key', self::AUDIT_MODULES)
+        $f = $request->validate(['from' => ['nullable', 'date'], 'to' => ['nullable', 'date'], 'user' => ['nullable', 'integer'], 'module' => ['nullable', 'string', 'max:40'], 'event' => ['nullable', 'string', 'max:80'], 'q' => ['nullable', 'string', 'max:120'], 'show' => ['nullable', 'in:access,work']]);
+        $show = $f['show'] ?? null;
+        return $this->auditScope($request)->with('user:id,name,username')
             ->when($f['from'] ?? null, fn ($q, $d) => $q->whereDate('created_at', '>=', $d))
             ->when($f['to'] ?? null, fn ($q, $d) => $q->whereDate('created_at', '<=', $d))
             ->when($f['user'] ?? null, fn ($q, $id) => $q->where('user_id', $id))
             ->when($f['module'] ?? null, fn ($q, $m) => $q->where('module_key', $m))
             ->when($f['event'] ?? null, fn ($q, $e) => $q->where('event', $e))
+            ->when($show === 'access', fn ($q) => $q->whereIn('event', self::ACCESS_EVENTS))
+            ->when($show === 'work', fn ($q) => $q->whereNotIn('event', self::ACCESS_EVENTS))
             ->when($f['q'] ?? null, fn ($q, $term) => $q->whereRaw('lower(description) like ?', ['%'.mb_strtolower($term).'%']))
             ->latest('created_at')->paginate(50)->withQueryString();
     }
 
-    private function auditFilterOptions(): array
+    /** Finance sees its own areas; the System Administrator sees everything, sign-ins included. */
+    private function auditScope(Request $request)
     {
-        $base = AuditLog::whereIn('module_key', self::AUDIT_MODULES);
+        return $request->user()->isSystemAdministrator() ? AuditLog::query() : AuditLog::whereIn('module_key', self::AUDIT_MODULES);
+    }
+
+    private function auditFilterOptions(Request $request): array
+    {
+        $base = $this->auditScope($request);
         return [
             'auditUsers' => \App\Models\User::whereIn('id', (clone $base)->whereNotNull('user_id')->distinct()->select('user_id'))->orderBy('name')->get(['id', 'name', 'username']),
-            'auditModules' => (clone $base)->distinct()->orderBy('module_key')->pluck('module_key'),
+            'auditModules' => (clone $base)->whereNotNull('module_key')->distinct()->orderBy('module_key')->pluck('module_key'),
             'auditEvents' => (clone $base)->distinct()->orderBy('event')->pluck('event'),
         ];
     }

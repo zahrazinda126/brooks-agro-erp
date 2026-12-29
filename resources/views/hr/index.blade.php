@@ -2,118 +2,81 @@
 
 @section('title', 'Employees')
 
+@push('styles')<link rel="stylesheet" href="{{ asset('css/system-admin.css') }}?v={{ filemtime(public_path('css/system-admin.css')) }}">@endpush
+
 @section('content')
+@php
+    $mayAdd = $user->canDo('hr', 'create');
+    $inHrMenu = $user->roles->pluck('code')->push($user->role?->code)->contains('hr-manager');
+    $mayEdit = $user->canDo('hr', 'edit');
+    $moreFilters = $filters['from'] || $filters['to'];
+    $filtered = $filters['q'] || $filters['department'] || $filters['type'] || $moreFilters;
+    $tabs = ['active' => ['Active', $counts['active']], 'suspended' => ['Suspended', $counts['suspended']], 'terminated' => ['Left', $counts['terminated']], 'all' => ['Everyone', null]];
+@endphp
 
-    <div class="page-head page-head--split">
-        <div>
-            <h2>Staff register</h2>
-            <p>{{ $employees->total() }} {{ Str::plural('person', $employees->total()) }} listed</p>
-        </div>
-
-        @if ($user->canDo('hr', 'create'))
-            <div class="form-actions"><a class="btn btn--quiet btn--inline" href="{{ route('hr.accommodation.index') }}">Staff accommodation</a><a class="btn btn--inline" href="{{ route('employees.create') }}">Add employee</a></div>
-        @else
-            <a class="btn btn--quiet btn--inline" href="{{ route('hr.accommodation.index') }}">Staff accommodation</a>
-        @endif
+<div class="page-head page-head--split">
+    <div>
+        <h2>Staff register</h2>
+        <p>Everyone who works or has worked on the farm.</p>
     </div>
+    <div class="form-actions">
+        {{-- HR has this in the menu; the button is for people who do not. --}}
+        @unless ($inHrMenu)<a class="btn btn--quiet btn--inline" href="{{ route('hr.accommodation.index') }}">Staff accommodation</a>@endunless
+        @if ($mayAdd)<a class="btn btn--inline" href="{{ route('employees.create') }}">+ Add employee</a>@endif
+    </div>
+</div>
 
-    <form method="GET" action="{{ route('employees.index') }}" class="card filters">
-        <div class="field">
-            <label for="q">Search</label>
-            <input id="q" name="q" type="search" value="{{ $filters['q'] }}"
-                   placeholder="Name, staff number or phone">
-        </div>
+<nav class="view-switch" aria-label="Staff status" data-keep-link>
+    @foreach ($tabs as $key => [$label, $count])
+        <a href="{{ route('employees.index', array_filter(['status' => $key, 'q' => $filters['q'], 'department' => $filters['department'], 'type' => $filters['type'], 'from' => $filters['from'], 'to' => $filters['to']])) }}" @if ($filters['status'] === $key) aria-current="page" @endif>{{ $label }}@if ($count !== null) ({{ $count }})@endif</a>
+    @endforeach
+</nav>
 
-        <div class="field">
-            <label for="department">Department</label>
-            <select id="department" name="department">
-                <option value="">All departments</option>
-                @foreach ($departments as $d)
-                    <option value="{{ $d->id }}" @selected((int) $filters['department'] === $d->id)>{{ $d->name }}</option>
-                @endforeach
-            </select>
-        </div>
+<section class="sys-panel acct acct--stack">
+    @if ($filtered)<header><h3>{{ $employees->total() }} {{ Str::plural('person', $employees->total()) }} found</h3></header>@endif
 
-        <div class="field">
-            <label for="status">Status</label>
-            <select id="status" name="status">
-                <option value="active" @selected($filters['status'] === 'active')>Active ({{ $counts['active'] }})</option>
-                <option value="suspended" @selected($filters['status'] === 'suspended')>Suspended ({{ $counts['suspended'] }})</option>
-                <option value="terminated" @selected($filters['status'] === 'terminated')>Left ({{ $counts['terminated'] }})</option>
-                <option value="all" @selected($filters['status'] === 'all')>Everyone</option>
-            </select>
-        </div>
-        <div class="field"><label for="from">Hired from</label><input id="from" type="date" name="from" value="{{ $filters['from'] }}"></div>
-        <div class="field"><label for="to">Hired to</label><input id="to" type="date" name="to" value="{{ $filters['to'] }}"></div>
-
-        <div class="field field--actions">
-            <button type="submit" class="btn btn--inline">Apply</button>
-            @if ($filters['q'] || $filters['department'] || $filters['status'] !== 'active' || $filters['from'] || $filters['to'])
-                <a class="btn btn--quiet btn--inline" href="{{ route('employees.index') }}">Clear</a>
-            @endif
-        </div>
+    <form method="GET" action="{{ route('employees.index') }}" class="acct__search staff-filter" role="search">
+        <input type="hidden" name="status" value="{{ $filters['status'] }}">
+        @if ($filters['type'])<input type="hidden" name="type" value="{{ $filters['type'] }}">@endif
+        <input type="search" name="q" value="{{ $filters['q'] }}" placeholder="Search name, staff number or phone" aria-label="Search staff">
+        <select name="department" aria-label="Department">
+            <option value="">All departments</option>
+            @foreach ($departments as $d)
+                <option value="{{ $d->id }}" @selected((int) $filters['department'] === $d->id)>{{ $d->name }}</option>
+            @endforeach
+        </select>
+        <details class="staff-filter__more" @if ($moreFilters) open @endif>
+            <summary>Date hired</summary>
+            <div><label>From <input type="date" name="from" value="{{ $filters['from'] }}"></label><label>To <input type="date" name="to" value="{{ $filters['to'] }}"></label></div>
+        </details>
+        <button class="btn btn--quiet btn--small">Search</button>
+        @if ($filtered)<a href="{{ route('employees.index', ['status' => $filters['status']]) }}">Clear</a>@endif
     </form>
 
     @if ($employees->isEmpty())
-        <div class="card empty">
-            <p class="card-label">Nobody here</p>
-            <p class="muted u-m0-b14">
-                @if ($filters['q'] || $filters['department'])
-                    No one matches those filters.
-                @else
-                    The register is empty. Add your first employee to begin.
-                @endif
-            </p>
-            @if ($user->canDo('hr', 'create'))
-                <a class="btn btn--inline" href="{{ route('employees.create') }}">Add employee</a>
-            @endif
-        </div>
+        <p class="sys-empty">{{ $filtered || $filters['status'] !== 'active' ? 'Nobody matches this list.' : 'The register is empty. Add your first employee to begin.' }}</p>
     @else
-        <div class="data-list">
-            <div class="data-head">
-                <span>Staff no</span>
-                <span>Name</span>
-                <span>Department</span>
-                <span>Phone</span>
-                <span>Login</span>
-            </div>
-
+        <div class="sys-scroll"><table>
+            <thead><tr><th>Name</th><th>Staff no</th><th>Department</th><th>Phone</th><th>Login</th><th><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody>
             @foreach ($employees as $employee)
-                <a class="data-row" href="{{ route('employees.show', $employee) }}">
-                    <span class="data-cell" data-label="Staff no">
-                        <span class="mono">{{ $employee->staff_no }}</span>
-                    </span>
-
-                    <span class="data-cell data-cell--strong" data-label="Name">
-                        {{ $employee->fullName() }}
-                        @if ($employee->status !== 'active')
-                            <span class="pill pill--muted">{{ $employee->status === 'terminated' ? 'Left' : 'Suspended' }}</span>
-                        @endif
-                        <em class="data-sub">{{ $employee->job_title ?: ucfirst($employee->employment_type) }}</em>
-                    </span>
-
-                    <span class="data-cell" data-label="Department">
-                        {{ $employee->department?->name ?? '—' }}
-                    </span>
-
-                    <span class="data-cell" data-label="Phone">
-                        <span class="mono">{{ $employee->phone ?: '—' }}</span>
-                    </span>
-
-                    <span class="data-cell" data-label="Login">
-                        @if ($employee->user)
-                            <span class="pill {{ $employee->user->is_active ? '' : 'pill--muted' }}">
-                                {{ $employee->user->is_active ? $employee->user->username : 'disabled' }}
-                            </span>
-                        @else
-                            <span class="muted">none</span>
-                        @endif
-                    </span>
-                </a>
+                @php $name = $employee->fullName(); @endphp
+                <tr>
+                    <td><a class="staff-name" href="{{ route('employees.show', $employee) }}"><strong>{{ $name }}</strong><small>{{ $employee->job_title ?: Str::headline($employee->employment_type) }}</small></a>
+                        @if ($employee->status !== 'active' || $employee->trashed())<span class="status-pill status-pill--{{ $employee->trashed() ? 'inactive' : 'pending' }} acct__status">{{ $employee->trashed() ? 'Removed' : ($employee->status === 'terminated' ? 'Left' : 'Suspended') }}</span>@endif</td>
+                    <td data-label="Staff no">{{ $employee->staff_no ?: 'None' }}</td>
+                    <td data-label="Department">{{ $employee->department?->name ?? 'None' }}</td>
+                    <td data-label="Phone">{{ $employee->phone ?: 'None' }}</td>
+                    <td data-label="Login">@if ($employee->user)<span class="status-pill status-pill--{{ $employee->user->is_active ? 'active' : 'inactive' }} acct__status">{{ $employee->user->is_active ? 'Active' : 'Disabled' }}</span>@else<span class="muted">No login</span>@endif</td>
+                    <td><div class="acct__actions">
+                        @if ($mayEdit && ! $employee->trashed())<a class="acct__icon" href="{{ route('employees.edit', $employee) }}" title="Edit" aria-label="Edit {{ $name }}"><svg aria-hidden="true"><use href="#i-pencil"></use></svg></a>@endif
+                        <a class="btn btn--quiet btn--small" href="{{ route('employees.show', $employee) }}" aria-label="Open {{ $name }}">Open</a>
+                    </div></td>
+                </tr>
             @endforeach
-        </div>
-
-        <div class="pager">{{ $employees->links() }}</div>
+            </tbody>
+        </table></div>
+        {{ $employees->links() }}
     @endif
-
+</section>
 @endsection

@@ -39,6 +39,7 @@ class InventoryStock
 
     public static function tracksExpiry(InventoryItem $item): bool
     {
+        if (str_starts_with((string) $item->code, NewLitter::CODE_PREFIX)) return false; // husks and shavings carry no expiry date
         $code = $item->relationLoaded('store') ? $item->store?->code : InventoryStore::whereKey($item->inventory_store_id)->value('code');
 
         return in_array($code, self::EXPIRY_STORES, true);

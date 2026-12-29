@@ -220,6 +220,8 @@
         'Farm Units' => [
             ['key'=>'batches', 'label'=>'Houses & Worker Assignment', 'page'=>'houses'],
             ['key'=>'batches', 'label'=>'Farm Tasks', 'page'=>'farm-tasks'],
+            ['key'=>'batches', 'label'=>'Litter', 'page'=>'litter'],
+            ['key'=>'bird-consumption', 'label'=>'Birds Used on the Farm'],
             ['key'=>'budget', 'label'=>'Weekly Unit Budget'],
         ],
         'Reports' => [
@@ -230,6 +232,7 @@
             ['key'=>'rabbits', 'label'=>'Rabbit Report', 'page'=>'export'],
             ['key'=>'dogs', 'label'=>'Dog Report', 'page'=>'export'],
             ['key'=>'garden', 'label'=>'Garden Report', 'page'=>'export'],
+            ['key'=>'garden', 'label'=>'Agronomist Reports', 'page'=>'agronomist-reports'],
         ],
         'Communication' => [
             ['key'=>'messages', 'label'=>'Messages'],
@@ -324,6 +327,7 @@
         ],
         'Purchases' => [
             ['key' => 'purchases', 'label' => 'Purchases'],
+            ['key' => 'purchases', 'label' => 'New Litter', 'page' => 'litter-new'],
         ],
         'Inventory' => $inventoryStoreTabs ?: [
             ['key' => 'inventory', 'label' => 'Inventory & Stores'],
@@ -354,6 +358,7 @@
         ],
         'Inventory' => [
             ['key'=>'sales','label'=>'Inventory','screen'=>'inventory'],
+            ['key'=>'sales','label'=>'Litter','page'=>'litter'],
         ],
         '📈 Reports' => [
         ],
@@ -388,7 +393,6 @@
         if (($item['key'] ?? null) === 'visitors' && request()->routeIs('visitors.create')) return false;
         if (($item['key'] ?? null) === 'pa-meetings') return request()->routeIs('pa.meetings');
         if (($item['key'] ?? null) === 'pa-money') return request()->routeIs('pa.approved-money');
-        if (($item['key'] ?? null) === 'on-farm') return request()->routeIs('hr.on-farm');
         if (($item['key'] ?? null) === 'staff-consumables') return request()->routeIs('hr.consumables.index');
         if (($item['key'] ?? null) === 'temporary-workers') return request()->routeIs('hr.temporary.*');
         if (($item['key'] ?? null) === 'profitability-report') return request()->routeIs('finance.reports.profitability');
@@ -412,7 +416,9 @@
                 return request()->routeIs('poultry.report.index') && $shown === ($item['view'] ?? 'eggs');
             }
             if ($page === 'houses') return request()->routeIs('poultry-houses.*');
+            if (in_array($page, ['litter', 'litter-new'], true)) return request()->routeIs('litter.*');
             if ($page === 'farm-tasks') return request()->routeIs('farm-tasks.*');
+            if ($page === 'agronomist-reports') return request()->routeIs('garden-reports.*');
             if ($page === 'production-group') {
                 return (request()->routeIs('monitor.group') && request()->route('group') === 'production') || request('monitor') === 'production'
                     || request()->routeIs('batches.*') || request()->routeIs('operations.units.index')
@@ -483,19 +489,18 @@
 
 
     $hrSections = [
-        'HR Data Entry' => [
-            ['key' => 'hr-entry', 'label' => 'HR Data Entry'],
-            ['key' => 'staff-consumables', 'label' => 'Consumables Issue Register'],
-            ['key' => 'accommodation', 'label' => 'Staff Accommodation'],
+        // Each job is listed once: "who is on the farm now" is a tab of Staff Accommodation.
+        'People & Payroll' => array_merge($hrSections['👥 Employees'], [
             ['key' => 'temporary-workers', 'label' => 'Temporary Workers'],
-            ['key' => 'on-farm', 'label' => 'On the Farm Now'],
+        ], $hrSections['💰 Payroll']),
+        'Staff Accommodation & Supplies' => [
+            ['key' => 'accommodation', 'label' => 'Staff Accommodation'],
+            ['key' => 'staff-consumables', 'label' => 'Consumables Issue Register'],
         ],
-        'People & Payroll' => array_merge($hrSections['👥 Employees'], $hrSections['💰 Payroll']),
         'Welfare & Development' => array_merge($hrSections['❤️ Welfare'], $hrSections['📚 Development']),
-        'Administration & Fleet' => $hrSections['🚚 Administration & Fleet'],
-        'Fixed Assets' => [
+        'Administration & Fleet' => array_merge($hrSections['🚚 Administration & Fleet'], [
             ['key' => 'assets', 'label' => 'Asset Register'],
-        ],
+        ]),
         'Communication' => $hrSections['Communication'],
     ];
 
@@ -511,7 +516,7 @@
         @if (file_exists(public_path('images/logo.png')))
             <img src="{{ asset('images/logo.png') }}" alt="" class="brand-mark">
         @endif
-        <span class="brand-name">Brooks Agro Farm</span>
+        <span class="brand-name">{{ config('farm.saved_name') ?? 'Brooks Agro Farm' }}</span>
     </div>
     <a class="drawer-person" href="{{ route('account.edit') }}"><strong>{{ $user->displayName() }}</strong><small>{{ $user->roleSummary() }}</small></a>
 
@@ -519,7 +524,12 @@
         <a class="nav-link nav-link--supplementary" href="{{ route('supervision.index') }}" @if(request()->routeIs('supervision.*')) aria-current="page" @endif><span>Daily Collection Approvals</span></a>
     @endif
 
-    @if(!$isStoreManager && ($user->canAccess('vaccination') || $isProductionManager || $isCeo || $isDirector))
+    {{-- Roles with the general menu already have the vaccination page under Poultry or Operations. --}}
+    @php
+        $ownMenu = $isCeo || $isDirector || $isPersonalAssistant || $isProductionManager || $isHrManager || $isFinanceUser || $isSalesManager || $isCasualWorker;
+        $vaccinationListed = ! $ownMenu && $groups->flatten(1)->contains(fn ($module) => $module->url() === route('vaccination-schedule.index'));
+    @endphp
+    @if(!$isStoreManager && !$isSystemAdmin && ! $vaccinationListed && ($user->canAccess('vaccination') || $isProductionManager || $isCeo || $isDirector))
         <a class="nav-link nav-link--supplementary" href="{{ route('vaccination-schedule.index') }}" @if(request()->routeIs('vaccination-schedule.*')) aria-current="page" @endif><span>Vaccination Schedule</span></a>
     @endif
 
@@ -626,7 +636,7 @@
                     @continue(in_array($item['key'], ['settings', 'notifications'], true))
                     @if($user->canAccess($item['key']))
                         @php
-                            $href = match($item['key']) {
+                            $href = ($item['page'] ?? null) === 'agronomist-reports' ? route('garden-reports.index') : match($item['key']) {
                                 'egg-entry','feed-consumption','mortality-entry' => route('poultry.report.index'),
                                 'batches' => match($item['page'] ?? null) {
                                     'poultry-report' => route('poultry.report.index', array_filter(['view' => $item['view'] ?? null])),
@@ -635,6 +645,7 @@
                                     'feed-group' => route('monitor.group', 'feeds'),
                                     'houses' => route('poultry-houses.index'),
                                     'farm-tasks' => route('farm-tasks.index'),
+                                    'litter' => route('litter.index'),
                                     default => route('batches.index'),
                                 },
                                 'egg-inventory' => route('collections.index'),
@@ -673,17 +684,24 @@
                 <span>Dashboard</span>
             </a>
 
+            @php
+                $showsItem = fn (array $item) => ! in_array($item['key'], ['settings', 'notifications'], true)
+                    && ($user->canAccess($item['key'])
+                        || ($isHrManager && in_array($item['key'], ['staff-consumables', 'accommodation', 'vehicles', 'temporary-workers'], true))
+                        || ($isSalesManager && $item['key'] === 'sales')
+                        || in_array($item['key'], ['department-budget', 'customers'], true)
+                        || ($isFinanceUser && in_array($item['key'], ['sales','reports','accounts','expenses','profitability-report','unit-costs-report','expenditure-analysis-report','profit-analysis-report','performance-analysis-report'], true)));
+            @endphp
             @foreach (($isHrManager ? $hrSections : ($isSalesManager ? $salesSections : $financeSections)) as $section => $items)
-                @continue(empty($items))
+                @continue(! collect($items)->contains($showsItem))
                 @if(! $isHrManager && ! $isSalesManager && $section === 'Sales')<p class="nav-divider">Other modules</p>@endif
                 @if(! $isHrManager && ! $isSalesManager && $section === 'Settings')<hr class="nav-rule">@endif
                 <details class="hr-nav-section" @if(collect($items)->contains(fn($item) => $navItemIsActive($item))) open @endif>
                     <summary>{{ $navText($section) }}</summary>
                     @foreach ($items as $item)
-                        @continue(in_array($item['key'], ['settings', 'notifications'], true))
-                        @if ($user->canAccess($item['key']) || ($isHrManager && in_array($item['key'], ['hr-entry', 'staff-consumables', 'accommodation', 'vehicles', 'on-farm', 'temporary-workers'], true)) || ($isSalesManager && $item['key'] === 'sales') || in_array($item['key'], ['department-budget','customers'], true) || ($isFinanceUser && in_array($item['key'], ['sales','reports','accounts','expenses','profitability-report','unit-costs-report','expenditure-analysis-report','profit-analysis-report','performance-analysis-report'], true)))
+                        @if ($showsItem($item))
                             @php
-                                $href = $isSalesManager
+                                $href = in_array($item['page'] ?? null, ['litter', 'litter-new'], true) ? route($item['page'] === 'litter' ? 'litter.index' : 'litter.new') : ($isSalesManager
                                     ? match ($item['key']) {
                                         'sales' => route('sales.index', ['screen' => $item['screen'] ?? 'sale']),
                                         'customers' => route('owner.customers', array_filter(['view'=>$item['view'] ?? 'accounts', 'analysis'=>$item['analysis'] ?? null])),
@@ -694,10 +712,8 @@
                                     : ($isHrManager
                                     ? match ($item['key']) {
                                         'hr' => route('employees.index'),
-                                        'hr-entry' => route('hr.data-entry.index'),
                                         'staff-consumables' => route('hr.consumables.index'),
                                         'accommodation' => route('hr.accommodation.index'),
-                                        'on-farm' => route('hr.on-farm'),
                                         'temporary-workers' => route('hr.temporary.index'),
                                         'vehicles' => route('hr.vehicles.index'),
                                         'reports' => route('hr.reports.index'),
@@ -741,7 +757,7 @@
                                         'messages' => route('communications.index'),
                                         'audit', 'chart-of-accounts', 'finance-periods', 'finance-accounts', 'payment-methods', 'document-numbering', 'tax-settings', 'budget-settings', 'finance-imports' => route('finance.admin.index', ['screen' => $item['key']]),
                                         default => route('module.placeholder', ['key' => $item['key']]),
-                                    });
+                                    }));
                             @endphp
                             <a class="nav-link"
                                href="{{ $href }}"
@@ -764,8 +780,9 @@
                 <a class="nav-link" href="{{ route('operations.feed-mixing.index') }}" @if(request()->routeIs('operations.feed-mixing.*')) aria-current="page" @endif><span>Mixed Feed</span></a>
                 <a class="nav-link" href="{{ route('inventory.index', ['screen'=>'movement', 'action'=>'received']) }}" @if(request()->routeIs('inventory.*') && request('action', 'received')==='received') aria-current="page" @endif><span>Other Stock</span></a>
             </details>
-            <details class="hr-nav-section" @if(request()->routeIs('inventory.*') && in_array(request('action'),['issued','farm_use'],true)) open @endif>
+            <details class="hr-nav-section" @if(request()->routeIs('inventory.*') && in_array(request('action'),['issued','farm_use'],true) || request()->routeIs('litter.*')) open @endif>
                 <summary>Issue</summary>
+                <a class="nav-link" href="{{ route('litter.new') }}" @if(request()->routeIs('litter.*')) aria-current="page" @endif><span>New litter</span></a>
                 <a class="nav-link" href="{{ route('inventory.index', array_filter(['store'=>$feedStoreId, 'screen'=>'movement', 'action'=>'issued'])) }}" @if(request()->routeIs('inventory.*') && request('action')==='issued' && request('store')==$feedStoreId) aria-current="page" @endif><span>Feeds for Mixing</span></a>
                 <a class="nav-link" href="{{ route('inventory.index', ['screen'=>'movement', 'action'=>'issued']) }}" @if(request()->routeIs('inventory.*') && request('action')==='issued' && request('store')!=$feedStoreId) aria-current="page" @endif><span>Other Stock</span></a>
                 <a class="nav-link" href="{{ route('inventory.index', ['screen'=>'movement', 'action'=>'farm_use']) }}" @if(request()->routeIs('inventory.*') && request('action')==='farm_use') aria-current="page" @endif><span>Farm Consumption</span></a>
@@ -794,6 +811,35 @@
                 <svg class="nav-icon" aria-hidden="true"><use href="#i-home"></use></svg>
                 <span>Dashboard</span>
             </a>
+        @endif
+
+        @if (\App\Http\Controllers\Operations\GardenReportController::mayWrite($user))
+            <a class="nav-link" href="{{ route('garden-reports.index') }}" @if (request()->routeIs('garden-reports.*')) aria-current="page" @endif><svg class="nav-icon" aria-hidden="true"><use href="#i-clipboard"></use></svg><span>My garden reports</span></a>
+            <a class="nav-link" href="{{ route('litter.index') }}" @if (request()->routeIs('litter.*')) aria-current="page" @endif><svg class="nav-icon" aria-hidden="true"><use href="#i-sack"></use></svg><span>Litter for the gardens</span></a>
+        @endif
+
+        {{-- The administrator's own work first; every other screen is one click away below it.
+             Collection approvals and house assignment open only for production staff, so they are left out. --}}
+        @if ($isSystemAdmin)
+            <div class="admin-nav">
+                @foreach ([
+                    ['Employees', 'badge', route('employees.index'), request()->routeIs('employees.*')],
+                    ['Audit trail', 'clipboard', route('finance.admin.index', ['screen' => 'audit']), request()->routeIs('finance.admin.*') && request()->route('screen') === 'audit'],
+                    ['Messages', 'message', route('communications.index'), request()->routeIs('communications.*')],
+                    ['Settings', 'gear', route('executive.index', ['screen' => 'security']), request()->routeIs('executive.*') && in_array(request()->route('screen'), ['security', 'settings'], true)],
+                ] as [$label, $icon, $href, $isCurrent])
+                    <a class="nav-link" href="{{ $href }}" @if ($isCurrent) aria-current="page" @endif><svg class="nav-icon" aria-hidden="true"><use href="#i-{{ $icon }}"></use></svg><span>{{ $label }}</span></a>
+                @endforeach
+            </div>
+            @php
+                $groups = $groups->map(fn ($modules) => $modules->reject(fn ($m) => in_array($m->key, ['security', 'audit', 'messages', 'settings', 'assign-supervisors', 'assign-tasks', 'hr', 'vaccination', 'vaccination-due'], true)))->filter->isNotEmpty();
+            @endphp
+            <details class="admin-more" @if ($groups->flatten(1)->contains('key', $currentKey) || request()->routeIs('reports.centre', 'inventory.requests.*', 'farm-registers.*', 'vaccination-schedule.*')) open @endif>
+                <summary><span>All farm screens</span></summary>
+                <a class="nav-link" href="{{ route('reports.centre') }}" @if (request()->routeIs('reports.centre')) aria-current="page" @endif><span>Report centre</span></a>
+                <a class="nav-link" href="{{ route('inventory.requests.index') }}" @if (request()->routeIs('inventory.requests.*')) aria-current="page" @endif><span>Stock requests</span></a>
+                <a class="nav-link" href="{{ route('farm-registers.index') }}" @if (request()->routeIs('farm-registers.*')) aria-current="page" @endif><span>Farm registers</span></a>
+                <a class="nav-link" href="{{ route('vaccination-schedule.index') }}" @if (request()->routeIs('vaccination-schedule.*')) aria-current="page" @endif><span>Vaccination Schedule</span></a>
         @endif
 
         <div class="nav-filter">
@@ -910,6 +956,7 @@
         </div>
 
         <p class="nav-none" id="navNone" hidden>Nothing matches that.</p>
+        @if ($isSystemAdmin)</details>@endif
     @endif
 
     @php

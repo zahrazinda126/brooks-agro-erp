@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\SystemSwitches;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -38,10 +39,11 @@ class LoginController extends Controller
 
         // Locked out after repeated failures.
         if ($user && $user->isLocked()) {
-            $minutes = max(1, now()->diffInMinutes($user->locked_until));
+            $minutes = max(1, (int) ceil(now()->diffInMinutes($user->locked_until)));
+            $wait = $minutes === 1 ? '1 minute' : "{$minutes} minutes";
 
             throw ValidationException::withMessages([
-                'username' => "This account is locked. Try again in {$minutes} minute(s), or ask an administrator to unlock it.",
+                'username' => "This account is locked. Try again in {$wait}, or ask an administrator to unlock it.",
             ]);
         }
 
@@ -54,22 +56,23 @@ class LoginController extends Controller
             ]);
         }
 
-        // Correct password, but the account has been switched off.
-        if (! $user->is_active) {
+        // Correct password, but the account, its role or its department has been switched off.
+        $refusal = $user->is_active ? app(SystemSwitches::class)->refusal($user) : 'This account has been disabled. Contact HR.';
+        if ($refusal) {
             AuditLog::create([
                 'user_id'    => $user->id,
                 'username'   => $user->username,
                 'event'      => 'login_blocked',
                 'auditable_type' => User::class,
                 'auditable_id'   => $user->id,
-                'description'    => 'Sign-in attempt on a disabled account.',
+                'description'    => $user->is_active ? 'Sign-in refused. '.$refusal : 'Sign-in attempt on a disabled account.',
                 'ip_address'     => $request->ip(),
                 'user_agent'     => substr((string) $request->userAgent(), 0, 255),
                 'created_at'     => now(),
             ]);
 
             throw ValidationException::withMessages([
-                'username' => 'This account has been disabled. Contact HR.',
+                'username' => $refusal,
             ]);
         }
 

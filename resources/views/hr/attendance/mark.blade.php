@@ -1,0 +1,1 @@
+<span class="status-pill status-pill--{{ ['present' => 'active', 'late' => 'pending', 'absent' => 'pending'][$mark] ?? 'inactive' }} acct__status">{{ \App\Models\EmployeeRecord::ATTENDANCE_MARKS[$mark] }}</span>

@@ -6,10 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Models\AnimalGroup;
 use App\Models\AuditLog;
 use App\Models\BirdConsumption;
+use App\Models\PoultryHouse;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 /*
@@ -32,7 +34,7 @@ class BirdConsumptionController extends Controller
     {
         $user = $request->user();
 
-        $records = BirdConsumption::with(['batch', 'recorder.employee', 'authoriser.employee'])
+        $records = BirdConsumption::with(['batch', 'house', 'recorder.employee', 'authoriser.employee'])
             ->visibleTo($user)
             ->orderByDesc('consumed_on')
             ->paginate(25);
@@ -52,11 +54,12 @@ class BirdConsumptionController extends Controller
     {
         $user = $request->user();
 
+        $batches = AnimalGroup::visibleTo($user)->where('status', 'active')->orderBy('code')->get();
+
         return view('poultry.consumption.create', [
-            'batches' => AnimalGroup::visibleTo($user)
-                ->where('status', 'active')
-                ->orderBy('code')
-                ->get(),
+            'batches' => $batches,
+            'houses'  => PoultryHouse::whereIn('animal_group_id', $batches->pluck('id'))
+                ->where('bird_quantity', '>', 0)->orderBy('house_number')->get(),
 
             /*
              | Only people senior enough to authorise are offered. A list of
@@ -79,6 +82,7 @@ class BirdConsumptionController extends Controller
 
         $data = $request->validate([
             'animal_group_id' => ['required', 'exists:animal_groups,id'],
+            'poultry_house_id' => ['nullable', 'exists:poultry_houses,id'],
             'consumed_on'     => ['required', 'date', 'before_or_equal:today'],
             'quantity'        => ['required', 'integer', 'min:1', 'max:10000'],
             'purpose'         => ['required', 'in:staff_meals,management,visitors,event,sick_bird,other'],
@@ -108,9 +112,12 @@ class BirdConsumptionController extends Controller
         }
 
         DB::transaction(function () use ($batch, $data, $request) {
+            $batch = AnimalGroup::lockForUpdate()->findOrFail($batch->id);
+            $house = $this->houseGivingUp($batch, (int) $data['quantity'], $data['poultry_house_id'] ?? null);
 
             $record = BirdConsumption::create([
                 'animal_group_id' => $batch->id,
+                'poultry_house_id' => $house?->id,
                 'department_id'   => $batch->department_id,
                 'consumed_on'     => $data['consumed_on'],
                 'quantity'        => $data['quantity'],
@@ -131,6 +138,12 @@ class BirdConsumptionController extends Controller
              */
             $batch->decrement('current_quantity', $data['quantity']);
             $batch->increment('total_consumed', $data['quantity']);
+            if ($house) {
+                $house->decrement('bird_quantity', $data['quantity']);
+                if ($house->refresh()->bird_quantity === 0) {
+                    $house->release($data['consumed_on'], 'Freed after its last birds were used on the farm on '.$data['consumed_on'].'.');
+                }
+            }
 
             AuditLog::record(
                 'created', $record,
@@ -175,6 +188,28 @@ class BirdConsumptionController extends Controller
 
     /* ---------------------------------------------------------------- */
 
+    /**
+     * The house the birds came out of. Null only for birds of this batch that are not in any house
+     * (for example, in the sick bay), because no house count needs to fall for them.
+     */
+    private function houseGivingUp(AnimalGroup $batch, int $quantity, mixed $houseId): ?PoultryHouse
+    {
+        $houses = PoultryHouse::where('animal_group_id', $batch->id)->where('bird_quantity', '>', 0)->lockForUpdate()->get();
+        $fail = fn (string $field, string $message) => throw ValidationException::withMessages([$field => $message]);
+
+        if ($quantity > $batch->current_quantity) $fail('quantity', 'There are only '.number_format($batch->current_quantity)." birds in {$batch->code}.");
+        if (! $houseId) {
+            $outsideHouses = $batch->current_quantity - (int) $houses->sum('bird_quantity');
+            if ($quantity <= $outsideHouses) return null;
+            if ($houses->count() !== 1) $fail('poultry_house_id', 'Choose the house these birds came from.');
+        }
+        $house = $houseId ? $houses->firstWhere('id', (int) $houseId) : $houses->first();
+        if (! $house) $fail('poultry_house_id', "That house does not hold birds from {$batch->code}.");
+        if ($quantity > $house->bird_quantity) $fail('quantity', 'There are only '.number_format($house->bird_quantity).' birds in '.$house->displayNumber().'.');
+
+        return $house;
+    }
+
     private function assertVisible(Request $request, AnimalGroup $batch): void
     {
         $user = $request->user();
@@ -184,7 +219,7 @@ class BirdConsumptionController extends Controller
         }
 
         abort_unless(
-            in_array($batch->department_id, $user->departmentIds(), true),
+            AnimalGroup::visibleTo($user)->whereKey($batch->id)->exists(),
             403,
             'This flock belongs to a section you are not posted to.'
         );

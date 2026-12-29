@@ -74,6 +74,22 @@ class User extends Authenticatable
             ->withTimestamps();
     }
 
+    /**
+     * After the primary role or department changes, drop the one it replaced so it stops granting access.
+     * Additional roles and departments are kept unless $dropAdditional is set.
+     */
+    public function dropReplacedAccess(?int $oldRoleId, ?int $oldDepartmentId, bool $dropAdditional = false): void
+    {
+        foreach ([[$this->roles(), 'role_id', $oldRoleId], [$this->departments(), 'department_id', $oldDepartmentId]] as [$relation, $column, $oldId]) {
+            $relation->newPivotStatement()->where('user_id', $this->id)
+                ->when($this->$column, fn ($query, $current) => $query->where($column, '!=', $current))
+                ->when(! $dropAdditional, fn ($query) => $query->where(fn ($old) => $old->where('is_primary', true)->orWhere($column, $oldId)))
+                ->delete();
+        }
+        $this->unsetRelation('role')->unsetRelation('department')->unsetRelation('roles')->unsetRelation('departments');
+        $this->abilityCache = null;
+    }
+
     public function employee(): BelongsTo
     {
         return $this->belongsTo(Employee::class);
@@ -131,7 +147,7 @@ class User extends Authenticatable
                 ];
             }
 
-            return $this->abilityCache = $abilities;
+            return $this->abilityCache = array_diff_key($abilities, array_flip(app(\App\Services\SystemSwitches::class)->closedKeys()));
         }
 
         $merge = function (Collection $rows) use (&$abilities) {
@@ -179,7 +195,7 @@ class User extends Authenticatable
             );
         }
 
-        return $this->abilityCache = $abilities;
+        return $this->abilityCache = array_diff_key($abilities, array_flip(app(\App\Services\SystemSwitches::class)->closedKeys()));
     }
 
     public function roleIds(): array
@@ -239,6 +255,12 @@ class User extends Authenticatable
         return $this->roles->pluck('code')->push($this->role?->code)->intersect(self::PA_ROLES)->isNotEmpty();
     }
 
+    /** Looks after accounts, access and settings, and has the administrator's dashboard and menu. */
+    public function isSystemAdministrator(): bool
+    {
+        return $this->roles->pluck('code')->push($this->role?->code)->contains('system-admin');
+    }
+
     public function canViewAllReports(): bool
     {
         $codes = $this->roles->pluck('code')->push($this->role?->code)->filter();
@@ -285,7 +307,8 @@ class User extends Authenticatable
             $codes[] = $this->department->code;
         }
 
-        return array_values(array_intersect(array_unique($codes), ['poultry', 'goats', 'rabbits', 'dogs', 'garden']));
+        return array_values(array_diff(array_intersect(array_unique($codes), ['poultry', 'goats', 'rabbits', 'dogs', 'garden']),
+            app(\App\Services\SystemSwitches::class)->closedFarmUnits()));
     }
 
     public function canAccessFarmUnit(string $unit): bool
@@ -314,10 +337,10 @@ class User extends Authenticatable
             ->filter(fn (Module $module) => $module->isBuilt())
             // Several seeded modules open the same screen; list each screen once, under its first menu entry.
             ->sortBy(fn (Module $module) => sprintf('%03d-%05d',
-                Module::navigationGroupOrder($module->navigationGroup()), $module->sort_order))
+                Module::navigationGroupOrder($module->navigationGroup()), $module->key === 'hr' ? 0 : $module->sort_order))
             ->unique(fn (Module $module) => $module->url())
             ->sortBy(fn (Module $module) => sprintf('%03d-%05d',
-                Module::navigationGroupOrder($module->navigationGroup()), $module->sort_order))
+                Module::navigationGroupOrder($module->navigationGroup()), $module->key === 'hr' ? 0 : $module->sort_order))
             ->groupBy(fn (Module $module) => $module->navigationGroup());
     }
 
@@ -359,6 +382,19 @@ class User extends Authenticatable
         }
 
         return $this->canAccess('dashboard') ? 'dashboard' : 'daily.index';
+    }
+
+    /** [label, tone] for the accounts list: why someone cannot sign in, or that they can. */
+    public function accountStatus(): array
+    {
+        return match (true) {
+            $this->employee && ($this->employee->trashed() || $this->employee->status === 'terminated') => ['Left the farm', 'pending'],
+            $this->employee?->status === 'suspended' => ['Suspended', 'pending'],
+            ! $this->is_active => ['Disabled', 'inactive'],
+            (bool) app(\App\Services\SystemSwitches::class)->refusal($this) => ['Switched off', 'inactive'],
+            $this->isLocked() => ['Locked', 'inactive'],
+            default => ['Active', 'active'],
+        };
     }
 
     public function displayName(): string

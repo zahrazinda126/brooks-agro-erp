@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use App\Services\CommunicationService;
+use App\Services\PayrollSettlement;
 use App\Services\PoultryPerformanceService;
 use App\Services\UgandaPayrollCalculator;
 
@@ -61,7 +62,7 @@ class PayrollController extends Controller
             'withdrawn' => $withdrawn,
             'balance' => $credited - $withdrawn,
             'waiting' => (float) $lines->filter(fn (PayrollLine $line) =>
-                (float) $line->wallet_credited === 0.0
+                $line->isWaitingForFunding()
                 && in_array($line->run?->status, ['approved', 'partly_funded', 'partly_paid'], true)
             )->sum('net_pay'),
             'isFinance' => $this->hasRole($request, 'finance-manager'),
@@ -81,11 +82,16 @@ class PayrollController extends Controller
             return redirect()->route('payroll.show', $existing)->with(
                 'status',
                 "Payroll {$existing->payroll_number} already covers this period, so no duplicate was created."
+                    .($existing->status === 'rejected' ? ' It was rejected: reopen it below to correct and resubmit it.' : '')
             );
         }
 
         $shortfalls=PoultryPerformanceService::shortfallsByEmployee($data['period_start'],$data['period_end']);
-        $run=DB::transaction(function()use($data,$request,$shortfalls){$run=PayrollRun::create($data+['payroll_number'=>$this->nextNumber(),'status'=>'draft','prepared_by'=>$request->user()->id]);$nssfEmployee=$this->setting('nssf_employee_rate',5)/100;$nssfEmployer=$this->setting('nssf_employer_rate',10)/100;foreach(Employee::active()->where('on_payroll',true)->where('pay_frequency',$data['frequency'])->orderBy('staff_no')->get() as $employee){$basic=(float)$employee->base_salary;$advance=(float)EmployeeRecord::where('employee_id',$employee->id)->where('type','advances')->whereNull('payroll_run_id')->whereBetween('recorded_on',[$data['period_start'],$data['period_end']])->sum('amount');$penalties=(float)EmployeeRecord::where('employee_id',$employee->id)->where('is_payroll_deduction',true)->where('payroll_deduction_status','approved')->whereNull('payroll_run_id')->where('recorded_on','<=',$data['period_end'])->sum('amount');$performance=(float)($shortfalls[$employee->id]??0);$gross=$basic;$nssf=round($gross*$nssfEmployee,2);$employer=round($gross*$nssfEmployer,2);$paye=$this->payeForRun($employee->id,$gross,$data['period_end'],$run->id);$deductions=$nssf+$paye+$advance+$performance+$penalties;PayrollLine::create(['payroll_run_id'=>$run->id,'employee_id'=>$employee->id,'basic_pay'=>$basic,'allowances'=>0,'overtime_pay'=>0,'gross_pay'=>$gross,'nssf_employee'=>$nssf,'paye'=>$paye,'sacco'=>0,'salary_advance'=>$advance,'performance_adjustment'=>$performance,'penalties'=>$penalties,'arrears'=>0,'other_deductions'=>0,'total_deductions'=>$deductions,'net_pay'=>max(0,$gross-$deductions),'nssf_employer'=>$employer,'payment_method'=>$employee->payment_method,'payment_account'=>$employee->bank_account?:$employee->mobile_money_number,'payment_status'=>'pending']);} $this->recalculate($run);return $run;});return redirect()->route('payroll.show',$run)->with('status','Draft payroll generated with automatic resident PAYE, employee NSSF and the full-period poultry performance shortfall. Review every line before submission.');
+        $settlement=app(PayrollSettlement::class);
+        $run=DB::transaction(function()use($data,$request,$shortfalls,$settlement){$run=PayrollRun::create($data+['payroll_number'=>$this->nextNumber(),'status'=>'draft','prepared_by'=>$request->user()->id]);$nssfEmployee=$this->setting('nssf_employee_rate',5)/100;$nssfEmployer=$this->setting('nssf_employer_rate',10)/100;foreach(Employee::active()->where('on_payroll',true)->where('pay_frequency',$data['frequency'])->orderBy('staff_no')->get() as $employee){$basic=(float)$employee->base_salary;$performance=(float)($shortfalls[$employee->id]??0);$gross=$basic;$nssf=round($gross*$nssfEmployee,2);$employer=round($gross*$nssfEmployer,2);$paye=$this->payeForRun($employee->id,$gross,$data['period_end'],$run->id);
+            // Take only what the pay can cover; the rest of an advance or penalty stays due on a later payroll.
+            $cover=max(0,$gross-$nssf-$paye-$performance);$advance=min($cover,(float)$settlement->outstanding($employee->id,'advances',$data['period_end'])->sum('remaining'));$penalties=min($cover-$advance,(float)$settlement->outstanding($employee->id,'penalties',$data['period_end'])->sum('remaining'));
+            $deductions=$nssf+$paye+$advance+$performance+$penalties;$line=PayrollLine::create(['payroll_run_id'=>$run->id,'employee_id'=>$employee->id,'basic_pay'=>$basic,'allowances'=>0,'overtime_pay'=>0,'gross_pay'=>$gross,'nssf_employee'=>$nssf,'paye'=>$paye,'sacco'=>0,'salary_advance'=>$advance,'performance_adjustment'=>$performance,'penalties'=>$penalties,'arrears'=>0,'other_deductions'=>0,'total_deductions'=>$deductions,'net_pay'=>max(0,$gross-$deductions),'nssf_employer'=>$employer,'payment_method'=>$employee->payment_method,'payment_account'=>$employee->bank_account?:$employee->mobile_money_number,'payment_status'=>'pending']);$settlement->allocate($line);} $this->recalculate($run);return $run;});return redirect()->route('payroll.show',$run)->with('status','Draft payroll generated with automatic resident PAYE, employee NSSF and the full-period poultry performance shortfall. Review every line before submission.');
     }
 
     public function show(Request $request,PayrollRun $payroll):View
@@ -103,7 +109,7 @@ class PayrollController extends Controller
     {
         abort_unless($line->payroll_run_id===$payroll->id&&$payroll->status==='draft'&&$this->hasRole($request,'hr-manager'),403);
         $d=$request->validate(['basic_pay'=>['required','numeric','min:0'],'allowances'=>['required','numeric','min:0'],'overtime_pay'=>['required','numeric','min:0'],'sacco'=>['required','numeric','min:0'],'salary_advance'=>['required','numeric','min:0'],'performance_adjustment'=>['required','numeric','min:0'],'penalties'=>['required','numeric','min:0'],'arrears'=>['required','numeric','min:0'],'other_deductions'=>['required','numeric','min:0'],'payment_method'=>['nullable','in:cash,bank,mobile_money'],'payment_account'=>['nullable','string','max:120'],'payment_status'=>['required','in:pending,cleared,held'],'notes'=>['nullable','string','max:1000']]);
-        $previousPenalty=(float)$line->penalties;$gross=(float)$d['basic_pay']+(float)$d['allowances']+(float)$d['overtime_pay']+(float)$d['arrears'];$nssf=round($gross*$this->setting('nssf_employee_rate',5)/100,2);$employer=round($gross*$this->setting('nssf_employer_rate',10)/100,2);$paye=$this->payeForRun($line->employee_id,$gross,$payroll->period_end,$payroll->id);$deductions=$nssf+$paye+(float)$d['sacco']+(float)$d['salary_advance']+(float)$d['performance_adjustment']+(float)$d['penalties']+(float)$d['other_deductions'];$line->update($d+['gross_pay'=>$gross,'nssf_employee'=>$nssf,'nssf_employer'=>$employer,'paye'=>$paye,'total_deductions'=>$deductions,'net_pay'=>max(0,$gross-$deductions)]);$this->recalculate($payroll);
+        $previousPenalty=(float)$line->penalties;$gross=(float)$d['basic_pay']+(float)$d['allowances']+(float)$d['overtime_pay']+(float)$d['arrears'];$nssf=round($gross*$this->setting('nssf_employee_rate',5)/100,2);$employer=round($gross*$this->setting('nssf_employer_rate',10)/100,2);$paye=$this->payeForRun($line->employee_id,$gross,$payroll->period_end,$payroll->id);$deductions=$nssf+$paye+(float)$d['sacco']+(float)$d['salary_advance']+(float)$d['performance_adjustment']+(float)$d['penalties']+(float)$d['other_deductions'];$line->update($d+['gross_pay'=>$gross,'nssf_employee'=>$nssf,'nssf_employer'=>$employer,'paye'=>$paye,'total_deductions'=>$deductions,'net_pay'=>max(0,$gross-$deductions)]);app(PayrollSettlement::class)->allocate($line);$this->recalculate($payroll);
         if ((float)$d['penalties'] > $previousPenalty) {
             $employee=$line->employee()->with('user')->first();
             if ($employee?->user) Communication::create(['kind'=>'notification','subject'=>'A penalty was added to your payroll','body'=>'A penalty of UGX '.number_format((float)$d['penalties']).' is recorded on payroll '.$payroll->payroll_number.'.'.(filled($d['notes'])?' Reason: '.$d['notes']:''),'audience'=>'individual','recipient_id'=>$employee->user->id,'created_by'=>$request->user()->id,'action_url'=>route('payroll.my-balance',absolute:false)]);
@@ -116,9 +122,15 @@ class PayrollController extends Controller
         abort_unless($payroll->status==='draft'&&$this->hasRole($request,'hr-manager'),403);abort_if($payroll->lines()->count()===0,422,'Payroll has no employees.');DB::transaction(function()use($payroll,$request){$payroll->update(['status'=>'submitted']);$approval=$payroll->approvals()->create(['module_key'=>'payroll','department_id'=>$request->user()->department_id,'submitted_by'=>$request->user()->id,'submitted_at'=>now(),'submission_note'=>'Payroll '.$payroll->payroll_number.' submitted for financial review.','required_levels'=>3,'due_at'=>now()->addDays(2)]);$approval->steps()->createMany([['stage'=>1,'role_code'=>'finance-manager','status'=>'pending'],['stage'=>2,'role_code'=>'ceo','status'=>'waiting'],['stage'=>3,'role_code'=>'director','status'=>'waiting']]);app(CommunicationService::class)->toRole('finance-manager','Payroll awaiting your review','Payroll '.$payroll->payroll_number.' was submitted by '.$request->user()->displayName().'.',$request->user()->id);});return back()->with('status','Payroll sent to the Finance Manager for review.');
     }
 
-    public function pay(Request $request,PayrollRun $payroll):RedirectResponse
+    /** A rejected payroll keeps its number and period: HR reopens it, corrects it and submits it again. */
+    public function reopen(Request $request,PayrollRun $payroll):RedirectResponse
     {
-        abort_unless($payroll->status==='approved'&&$this->hasRole($request,'finance-manager'),403);$d=$request->validate(['pay_date'=>['required','date'],'farm_account'=>['required','string','max:120'],'payment_method'=>['required','in:cash,bank,mobile_money'],'reference'=>['nullable','string','max:100']]);DB::transaction(function()use($payroll,$d,$request){FinancialTransaction::create(['transaction_date'=>$d['pay_date'],'type'=>'money_paid','account'=>$d['farm_account'],'counterparty'=>'Employees','amount'=>$payroll->net_total,'payment_method'=>$d['payment_method'],'reference'=>$d['reference']?:$payroll->payroll_number,'description'=>'Net payroll payment '.$payroll->payroll_number,'recorded_by'=>$request->user()->id]);$payroll->update(['status'=>'paid','pay_date'=>$d['pay_date'],'paid_by'=>$request->user()->id,'paid_at'=>now()]);EmployeeRecord::whereNull('payroll_run_id')->where(function($q)use($payroll){$q->where(function($x)use($payroll){$x->where('type','advances')->whereBetween('recorded_on',[$payroll->period_start,$payroll->period_end]);})->orWhere(function($x)use($payroll){$x->where('is_payroll_deduction',true)->where('payroll_deduction_status','approved')->where('recorded_on','<=',$payroll->period_end);});})->update(['payroll_run_id'=>$payroll->id,'payroll_deduction_status'=>DB::raw("case when is_payroll_deduction then 'processed' else payroll_deduction_status end"),'updated_at'=>now()]);});return back()->with('status','Payroll marked paid and posted to Finance.');
+        abort_unless($payroll->status==='rejected'&&$this->hasRole($request,'hr-manager'),403);
+        DB::transaction(function()use($payroll){
+            $payroll->update(['status'=>'draft']);
+            AuditLog::record('payroll_reopened',$payroll,'Rejected payroll '.$payroll->payroll_number.' was reopened for correction.',['status'=>'rejected'],['status'=>'draft'],'payroll');
+        });
+        return redirect()->route('payroll.show',$payroll)->with('status','Payroll reopened as a draft. Correct the lines, then submit it for approval again.');
     }
 
     public function fund(Request $request,PayrollRun $payroll):RedirectResponse
@@ -126,30 +138,18 @@ class PayrollController extends Controller
         abort_unless(in_array($payroll->status,['approved','partly_funded','partly_paid'],true)&&$this->hasRole($request,'finance-manager'),403);
         $data=$request->validate(['pay_date'=>['required','date'],'farm_account'=>['required',Rule::exists('finance_payment_accounts','name')->where('is_active',true)],'reference'=>['nullable','string','max:100'],'lines'=>['required','array','min:1'],'lines.*'=>['integer','exists:payroll_lines,id']]);
         DB::transaction(function()use($payroll,$data,$request){
-            $selected=$payroll->lines()->whereIn('id',$data['lines'])->where('wallet_credited',0)->lockForUpdate()->get();abort_if($selected->isEmpty(),422,'Choose at least one employee who is still waiting for funding.');$fundedAmount=(float)$selected->sum('net_pay');
+            $selected=$payroll->lines()->whereIn('id',$data['lines'])->waitingForFunding()->lockForUpdate()->get();abort_if($selected->isEmpty(),422,'Choose at least one employee who is still waiting for funding.');$fundedAmount=(float)$selected->sum('net_pay');
             $selected->each(function($line)use($payroll,$data,$request){
                 StaffSalaryWalletTransaction::create(['employee_id'=>$line->employee_id,'payroll_run_id'=>$payroll->id,'payroll_line_id'=>$line->id,'type'=>'credit','amount'=>$line->net_pay,'transaction_date'=>$data['pay_date'],'company_account'=>$data['farm_account'],'reference'=>$data['reference']?:$payroll->payroll_number,'notes'=>'Net salary credited to staff balance','recorded_by'=>$request->user()->id]);
                 $line->update(['wallet_credited'=>$line->net_pay,'wallet_withdrawn'=>0,'payment_status'=>'credited']);
+                app(PayrollSettlement::class)->settle($line);
             });
-            FinancialTransaction::create(['transaction_date'=>$data['pay_date'],'type'=>'transfer','account'=>$data['farm_account'],'counterparty'=>'Staff Salary Holding Account','amount'=>$fundedAmount,'payment_method'=>null,'reference'=>$data['reference']?:$payroll->payroll_number,'description'=>'Selected payroll staff funded into salary balances '.$payroll->payroll_number,'recorded_by'=>$request->user()->id]);
-            $unfunded=$payroll->lines()->where('wallet_credited',0)->count();$withdrawn=(float)$payroll->lines()->sum('wallet_withdrawn');$payroll->update(['status'=>$unfunded?'partly_funded':($withdrawn>0?'partly_paid':'funded'),'funding_account'=>$data['farm_account'],'funding_reference'=>$data['reference']?:$payroll->payroll_number,'funded_by'=>$request->user()->id,'funded_at'=>now()]);
-            EmployeeRecord::whereNull('payroll_run_id')->where(function($q)use($payroll){$q->where(function($x)use($payroll){$x->where('type','advances')->whereBetween('recorded_on',[$payroll->period_start,$payroll->period_end]);})->orWhere(function($x)use($payroll){$x->where('is_payroll_deduction',true)->where('payroll_deduction_status','approved')->where('recorded_on','<=',$payroll->period_end);});})->update(['payroll_run_id'=>$payroll->id,'payroll_deduction_status'=>DB::raw("case when is_payroll_deduction then 'processed' else payroll_deduction_status end"),'updated_at'=>now()]);
+            FinancialTransaction::create(['transaction_date'=>$data['pay_date'],'type'=>'transfer','account'=>$data['farm_account'],'counterparty'=>PayrollSettlement::HOLDING_ACCOUNT,'amount'=>$fundedAmount,'payment_method'=>null,'reference'=>$data['reference']?:$payroll->payroll_number,'description'=>'Selected payroll staff funded into salary balances '.$payroll->payroll_number,'recorded_by'=>$request->user()->id]);
+            $payroll->update(['funding_account'=>$data['farm_account'],'funding_reference'=>$data['reference']?:$payroll->payroll_number,'funded_by'=>$request->user()->id,'funded_at'=>now()]);
+            app(PayrollSettlement::class)->closeZeroPayLines($payroll);
+            app(PayrollSettlement::class)->refreshStatus($payroll,$request->user()->id);
         });
         return back()->with('status','The selected employees were funded. Employees left unticked remain waiting.');
-    }
-
-    public function withdraw(Request $request,PayrollRun $payroll,PayrollLine $line):RedirectResponse
-    {
-        abort_unless($line->payroll_run_id===$payroll->id&&in_array($payroll->status,['funded','partly_funded','partly_paid'],true)&&$this->hasRole($request,'finance-manager'),403);
-        $available=(float)$line->wallet_credited-(float)$line->wallet_withdrawn;
-        $data=$request->validate(['amount'=>['required','numeric','min:1','max:'.$available],'withdrawn_on'=>['required','date'],'payment_method'=>['required','in:cash,bank,mobile_money'],'reference'=>['required','string','max:100'],'confirmation'=>['required','string','max:500']]);
-        DB::transaction(function()use($payroll,$line,$data,$request){
-            $locked=PayrollLine::lockForUpdate()->findOrFail($line->id);$balance=(float)$locked->wallet_credited-(float)$locked->wallet_withdrawn;abort_if((float)$data['amount']>$balance,422,'Withdrawal exceeds the employee balance.');
-            StaffSalaryWalletTransaction::create(['employee_id'=>$locked->employee_id,'payroll_run_id'=>$payroll->id,'payroll_line_id'=>$locked->id,'type'=>'withdrawal','amount'=>$data['amount'],'transaction_date'=>$data['withdrawn_on'],'company_account'=>'Staff Salary Holding Account','payment_method'=>$data['payment_method'],'reference'=>$data['reference'],'notes'=>$data['confirmation'],'recorded_by'=>$request->user()->id]);
-            $withdrawn=(float)$locked->wallet_withdrawn+(float)$data['amount'];$locked->update(['wallet_withdrawn'=>$withdrawn,'payment_status'=>$withdrawn>=(float)$locked->wallet_credited?'cleared':'partly_withdrawn']);
-            $remaining=(float)$payroll->lines()->sum(DB::raw('wallet_credited-wallet_withdrawn'));$unfunded=$payroll->lines()->where('wallet_credited',0)->count();$complete=$unfunded===0&&$remaining<=0;$payroll->update(['status'=>$unfunded?'partly_funded':($complete?'paid':'partly_paid'),'paid_at'=>$complete?now():null,'paid_by'=>$complete?$request->user()->id:null]);
-        });
-        return back()->with('status','Employee withdrawal recorded. The staff balance and payroll status were updated.');
     }
 
     public function withdrawalForm(Request $request, PayrollRun $payroll, PayrollLine $line): View
@@ -177,6 +177,7 @@ class PayrollController extends Controller
                 $paye=$this->payeForRun($line->employee_id,$gross,$run->period_end,$run->id);
                 $deductions=$nssf+$paye+(float)$line->sacco+(float)$line->salary_advance+(float)$line->performance_adjustment+(float)$line->penalties+(float)$line->other_deductions;
                 $line->update(['gross_pay'=>$gross,'nssf_employee'=>$nssf,'nssf_employer'=>$employer,'paye'=>$paye,'total_deductions'=>$deductions,'net_pay'=>max(0,$gross-$deductions)]);
+                app(PayrollSettlement::class)->allocate($line);
             }
             $this->recalculate($run);
         });

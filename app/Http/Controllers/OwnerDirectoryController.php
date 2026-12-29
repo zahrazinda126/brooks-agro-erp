@@ -58,9 +58,9 @@ class OwnerDirectoryController extends Controller
             ->when($createdFrom, fn ($query) => $query->whereDate('created_at', '>=', $createdFrom))
             ->when($createdTo, fn ($query) => $query->whereDate('created_at', '<=', $createdTo))
             ->when($search !== '', fn ($query) => $query->where(function ($nested) use ($search) {
-                $nested->where('name', 'ilike', "%{$search}%")
-                    ->orWhere('phone', 'ilike', "%{$search}%")
-                    ->orWhere('email', 'ilike', "%{$search}%");
+                $nested->whereLike('name', "%{$search}%")
+                    ->orWhereLike('phone', "%{$search}%")
+                    ->orWhereLike('email', "%{$search}%");
             }))
             ->withCount(['sales as purchase_count' => fn ($query) => $query->where('status', '!=', 'void')])
             ->withSum(['sales as total_purchased' => fn ($query) => $query->where('status', '!=', 'void')], 'total')

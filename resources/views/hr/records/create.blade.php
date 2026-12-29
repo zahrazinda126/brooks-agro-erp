@@ -17,7 +17,7 @@
                     <select id="employee_id" name="employee_id" required>
                         <option value="">Choose employee</option>
                         @foreach ($employees as $employee)
-                            <option value="{{ $employee->id }}" @selected(old('employee_id') == $employee->id)>
+                            <option value="{{ $employee->id }}" @selected(old('employee_id', request('employee')) == $employee->id)>
                                 {{ $employee->staff_no }} — {{ $employee->fullName() }}
                             </option>
                         @endforeach

@@ -52,9 +52,9 @@ class BatchController extends Controller
 
         if ($term = trim((string) $request->query('q'))) {
             $query->where(function ($q) use ($term) {
-                $q->where('code', 'ilike', "%{$term}%")
-                  ->orWhere('name', 'ilike', "%{$term}%")
-                  ->orWhere('house', 'ilike', "%{$term}%");
+                $q->whereLike('code', "%{$term}%")
+                  ->orWhereLike('name', "%{$term}%")
+                  ->orWhereLike('house', "%{$term}%");
             });
         }
 
@@ -291,18 +291,24 @@ class BatchController extends Controller
             'reason.required' => 'Say why the batch is being closed.',
         ]);
 
-        $batch->update([
-            'status'      => 'closed',
-            'closed_date' => now(),
-            'notes'       => trim($batch->notes . "\n\nClosed: " . $data['reason']),
-        ]);
+        DB::transaction(function () use ($batch, $data) {
+            $batch->update([
+                'status'      => 'closed',
+                'closed_date' => now(),
+                'notes'       => trim($batch->notes . "\n\nClosed: " . $data['reason']),
+            ]);
+
+            // The next batch needs these houses.
+            PoultryHouse::where('animal_group_id', $batch->id)->lockForUpdate()->get()
+                ->each(fn (PoultryHouse $house) => $house->release(now()->toDateString(), 'Freed when batch '.$batch->code.' was closed on '.now()->toDateString().'.'));
+        });
 
         AuditLog::record('closed', $batch,
             "Closed batch {$batch->code}: {$data['reason']}", null, null, 'batches');
 
         return redirect()
             ->route('batches.show', $batch)
-            ->with('status', "Batch {$batch->code} closed.");
+            ->with('status', "Batch {$batch->code} closed and its houses are free.");
     }
 
     /* ---------------------------------------------------------------- */

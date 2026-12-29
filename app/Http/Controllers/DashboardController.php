@@ -61,6 +61,14 @@ class DashboardController extends Controller
             return redirect()->route('daily.index');
         }
 
+        if ($this->panelsFor($user) === ['system']) {
+            return view('dashboard', [
+                'dash' => null, 'greeting' => $this->greeting(), 'panels' => ['system'], 'data' => [],
+                'sys' => app(\App\Services\SystemOverview::class)->build(),
+                'switches' => app(\App\Services\SystemSwitches::class)->board(),
+            ]);
+        }
+
         // Role dashboard (KPIs, trend, ring, top 5), limited to what this person may see.
         $analytics = app(\App\Services\AnalyticsDashboard::class);
         $period = $analytics->period($request);
@@ -103,6 +111,7 @@ class DashboardController extends Controller
         if ($isPersonalAssistant) return [];
         if ($isHrManager) return ['hr-dashboard'];
         if ($isProductionManager) return ['production-overview'];
+        if ($user->isSystemAdministrator()) return ['system'];
 
         if ($user->canAccess('batches') && ! $isProductionManager) {
             $panels[] = 'flocks';
@@ -148,7 +157,7 @@ class DashboardController extends Controller
         $isPersonalAssistant = $user->isPersonalAssistant();
         if ($isFinanceManager) $data['financeDashboard'] = $this->financeDashboard();
         if ($user->role?->code === 'hr-manager' || $user->roles->contains('code', 'hr-manager')) {
-            $data['hrDashboard'] = $this->hrDashboard();
+            $data['hrDashboard'] = app(\App\Services\HrOverview::class)->build($user);
         }
         if ($isCeo || $isDirector) $data['executive'] = $this->executiveDashboard($user);
         if ($this->isProductionManager($user)) $data['productionOverview']=$this->productionOverview();
@@ -270,28 +279,6 @@ class DashboardController extends Controller
             'neverSignedIn' => Employee::whereHas('user', function ($q) {
                 $q->whereNull('last_login_at')->where('is_active', true);
             })->count(),
-        ];
-    }
-
-    private function hrDashboard(): array
-    {
-        $active = Employee::where('status', 'active');
-        $latestPayroll = PayrollRun::withCount('lines')->latest('period_end')->first();
-
-        return [
-            'active' => (clone $active)->count(),
-            'permanent' => (clone $active)->where('employment_type', 'permanent')->count(),
-            'casual' => (clone $active)->where('employment_type', 'casual')->count(),
-            'withoutLogin' => (clone $active)->whereDoesntHave('user')->count(),
-            'endingSoon' => (clone $active)->whereNotNull('expected_end_date')
-                ->whereBetween('expected_end_date', [now()->toDateString(), now()->addDays(30)->toDateString()])->count(),
-            'pendingDeductions' => EmployeeRecord::where('is_payroll_deduction', true)
-                ->where('payroll_deduction_status', 'pending')->count(),
-            'payrollPending' => PayrollRun::whereIn('status', ['submitted','finance_reviewed','ceo_reviewed'])->count(),
-            'monthlyPayroll' => (float) PayrollRun::whereMonth('period_end', now()->month)
-                ->whereYear('period_end', now()->year)->sum('net_total'),
-            'latestPayroll' => $latestPayroll,
-            'recentStaff' => Employee::with(['department','role'])->latest()->limit(6)->get(),
         ];
     }
 
@@ -429,7 +416,7 @@ class DashboardController extends Controller
             ->leftJoin('users', 'users.id', '=', 'production.recorded_by')
             ->where('production.verification_status', 'approved')->latest('production.recorded_on')->latest('production.id')->limit(8)
             ->get(['production.recorded_on as date', 'production.production_type', 'production.quantity', 'production.measure_unit', 'groups.unit_code', 'groups.group_code', 'users.name as recorded_by']);
-        foreach ($recentLivestock as $row) $recent->push(['date' => $row->date, 'activity' => ucfirst($row->production_type).' recorded',
+        foreach ($recentLivestock as $row) $recent->push(['date' => $row->date, 'activity' => \Illuminate\Support\Str::headline($row->production_type).' recorded',
             'livestock' => ucfirst($row->unit_code), 'unit' => $row->group_code,
             'quantity' => number_format((float) $row->quantity, 1).' '.$row->measure_unit, 'recordedBy' => $row->recorded_by ?: '—']);
         $recent = $recent->sortByDesc(fn ($row) => (string) $row['date'])->take(6)->values();
@@ -443,7 +430,7 @@ class DashboardController extends Controller
             ->selectRaw('groups.group_code, groups.unit_code, production.production_type, production.measure_unit, sum(production.quantity) as quantity')
             ->groupBy('groups.group_code', 'groups.unit_code', 'production.production_type', 'production.measure_unit')
             ->orderByDesc('quantity')->limit(5)->get()
-            ->each(function ($row) use ($topUnits) { $topUnits->push(['unit' => $row->group_code, 'livestock' => ucfirst($row->unit_code), 'metric' => ucfirst($row->production_type), 'value' => number_format((float) $row->quantity, 1).' '.$row->measure_unit, 'sortValue' => (float) $row->quantity]); });
+            ->each(function ($row) use ($topUnits) { $topUnits->push(['unit' => $row->group_code, 'livestock' => ucfirst($row->unit_code), 'metric' => \Illuminate\Support\Str::headline($row->production_type), 'value' => number_format((float) $row->quantity, 1).' '.$row->measure_unit, 'sortValue' => (float) $row->quantity]); });
         $topUnits = $topUnits->sortByDesc('sortValue')->take(5)->map(function ($row) { unset($row['sortValue']); return $row; })->values();
         $attention = FarmUnitRecord::where('status', 'needs_attention')->latest('record_date')->limit(5)->get();
         return ['monthly'=>$monthly, 'eggsToday'=>(int)$eggRecords->filter(fn ($row) => $row->collected_on->isToday())->sum('total_eggs'),
@@ -519,8 +506,8 @@ class DashboardController extends Controller
             ->whereIn('type', ['money_received', 'money_paid', 'revenue_recognized'])
             ->when($f['ttype'] === 'income', fn ($q) => $isIncome($q))
             ->when($f['ttype'] === 'expense', fn ($q) => $q->where('type', 'money_paid'))
-            ->when($f['tq'] !== '', fn ($q) => $q->where(fn ($x) => $x->where('description', 'ilike', '%'.$f['tq'].'%')->orWhere('reference', 'ilike', '%'.$f['tq'].'%')
-                ->orWhere('counterparty', 'ilike', '%'.$f['tq'].'%')->orWhere('entry_account', 'ilike', '%'.$f['tq'].'%')))
+            ->when($f['tq'] !== '', fn ($q) => $q->where(fn ($x) => $x->whereLike('description', '%'.$f['tq'].'%')->orWhereLike('reference', '%'.$f['tq'].'%')
+                ->orWhereLike('counterparty', '%'.$f['tq'].'%')->orWhereLike('entry_account', '%'.$f['tq'].'%')))
             ->orderByDesc('transaction_date')->orderByDesc('id')->paginate(5, ['*'], 'tpage')->withQueryString();
 
         return [

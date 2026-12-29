@@ -6,12 +6,12 @@ body{font-family:Arial,sans-serif;color:#231d19;background:#fff}table{border-col
 @if($logo)
 <img class="logo" src="{{ $logo }}" alt="Brooks Agro Farm">
 @endif
-</td><td><div class="company">BROOKS AGRO FARM LTD.</div><div class="tagline">POULTRY &bull; LIVESTOCK &bull; FOOD CROPS</div><div class="title">{{ $title }}</div><div class="subtitle">{{ $subtitle }}</div></td><td class="meta">Generated {{ $generatedAt->format('d M Y, H:i') }}<br>East Africa Time
+</td><td><div class="company">{{ mb_strtoupper(config('farm.saved_name') ?? 'Brooks Agro Farm Ltd.') }}</div><div class="tagline">POULTRY &bull; LIVESTOCK &bull; FOOD CROPS</div><div class="title">{{ $title }}</div><div class="subtitle">{{ $subtitle }}</div></td><td class="meta">Generated {{ $generatedAt->format('d M Y, H:i') }}<br>East Africa Time
 @if($generatedBy)
 <br>Prepared by {{ $generatedBy }}
 @endif
 </td></tr></table>
 <table class="data"><thead><tr>@foreach($headers as $header)<th>{{ $header }}</th>@endforeach</tr></thead><tbody>
 @forelse($rows as $row)<tr class="{{ $row['style'] }}">@foreach($row['cells'] as $cell)<td>{{ $cell }}</td>@endforeach</tr>@empty<tr><td colspan="{{ max(1,count($headers)) }}">No records for this report period.</td></tr>@endforelse
-</tbody></table><div class="footer">Brooks Agro Farm Ltd. &bull; Official system-generated report</div>
+</tbody></table><div class="footer">{{ config('farm.saved_name') ?? 'Brooks Agro Farm Ltd.' }} &bull; Official system-generated report</div>
 </body></html>

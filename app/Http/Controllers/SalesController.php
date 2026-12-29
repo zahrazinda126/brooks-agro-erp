@@ -18,7 +18,6 @@ use App\Models\DailySalesBalance;
 use App\Models\AnimalGroup;
 use App\Models\FarmUnitRecord;
 use App\Models\PoultryHouse;
-use App\Models\PoultryHouseAssignment;
 use App\Models\Approval;
 use App\Models\User;
 use App\Services\CommunicationService;
@@ -565,6 +564,7 @@ class SalesController extends Controller
             $sale = DB::transaction(function () use ($data, $customer, $customerName, $request, $staffConsumption, $receiptPath) {
                 $lines = [];
                 $subtotal = 0;
+                $taken = []; // eggs per grade and units per product already on earlier lines of this sale
                 foreach ($data['lines'] as $line) {
                     $product = ! empty($line['product_id']) ? SaleProduct::with('eggGrade')->lockForUpdate()->findOrFail($line['product_id']) : null;
                     $qty = (float) $line['quantity'];
@@ -589,11 +589,19 @@ class SalesController extends Controller
                         }
                         $requestedEggs = $saleUnit === 'egg' ? $qty : $qty * $eggsPerTray;
                         $availableEggs = $this->availableEggCount($product);
-                        if ($requestedEggs > $availableEggs) throw new \RuntimeException('Only '.number_format($availableEggs).' '.$product->name.' are available as individual eggs.');
+                        $eggKey = 'eggs-'.$product->egg_grade_id;
+                        $taken[$eggKey] = ($taken[$eggKey] ?? 0) + $requestedEggs;
+                        if ($taken[$eggKey] > $availableEggs) throw new \RuntimeException('Only '.number_format($availableEggs).' '.$product->name.' are available as individual eggs.');
+                    }
+                    if ($product?->code === \App\Services\LitterStock::PRODUCT) {
+                        // One place for each: bags the farm uses are recorded and confirmed on the Litter page.
+                        if ($staffConsumption) throw new \RuntimeException('Litter the farm uses is recorded on the Litter page, under "Bags used by the farm".');
+                        if ($saleUnit !== 'bag') throw new \RuntimeException('Litter is sold by the bag.');
                     }
                     if ($product) {
                         $available = $this->availableStock($product);
-                        if (! $product->egg_grade_id && $available !== null && $qty > $available) {
+                        $taken[$product->id] = ($taken[$product->id] ?? 0) + $qty;
+                        if (! $product->egg_grade_id && $available !== null && $taken[$product->id] > $available) {
                             throw new \RuntimeException("Only {$available} {$product->unit} of {$product->name} is available.");
                         }
                     }$total = round($qty * $price, 2);
@@ -641,8 +649,7 @@ class SalesController extends Controller
                         $batch->increment('total_sold', $sold);
                         $house->refresh();
                         if ($house->bird_quantity === 0) {
-                            PoultryHouseAssignment::where('poultry_house_id', $house->id)->whereNull('assigned_until')->update(['assigned_until'=>$data['sale_date'], 'updated_at'=>now()]);
-                            $house->update(['animal_group_id'=>null, 'is_active'=>true, 'notes'=>trim(($house->notes ? $house->notes."\n\n" : '').'Freed after final off-layer sale '.$sale->invoice_number.' on '.$data['sale_date'].'.')]);
+                            $house->release($data['sale_date'], 'Freed after final off-layer sale '.$sale->invoice_number.' on '.$data['sale_date'].'.');
                         }
                     }
                     if ($product && $product->stock_quantity !== null) {
@@ -712,6 +719,12 @@ class SalesController extends Controller
     {
         abort_unless($request->user()->canDo('receipts', 'create'), 403);
         $data = $request->validate(['paid_on' => ['required', 'date', 'before_or_equal:today'], 'amount' => ['required', 'numeric', 'min:0.01', 'max:'.$sale->balance], 'payment_method' => ['required', Rule::in(self::METHODS)], 'farm_account' => ['nullable', 'required_unless:payment_method,prepayment','string','max:120'], 'reference' => ['nullable', 'string', 'max:100'], 'merchant_code' => ['nullable', 'required_if:payment_method,mtn_merchant,airtel_merchant,mobile_money', 'string', 'max:100'], 'payment_receipt' => ['nullable', 'required_if:payment_method,bank', 'required_if:payment_method,agent', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120']]);
+        // Finance may already have received this money against the invoice.
+        $invoice = Receivable::where('invoice_number', $sale->invoice_number)->first();
+        $stillOwed = $invoice ? max(0, round((float) $invoice->amount - (float) $invoice->amount_paid, 2)) : (float) $sale->balance;
+        if ((float) $data['amount'] > $stillOwed) {
+            return back()->withErrors(['amount' => 'Finance has already received payment for this invoice. Still owed: UGX '.number_format($stillOwed).'.'])->withInput();
+        }
         $receiptPath = ($request->file('payment_receipt') ? \App\Support\Uploads::store($request->file('payment_receipt'), 'sales-payment-receipts') : null);
         DB::transaction(function () use ($sale, $data, $request, $receiptPath) {
             if ($data['payment_method'] === 'prepayment') {
@@ -742,6 +755,7 @@ class SalesController extends Controller
     {
         abort_unless($request->user()->canDo('returns', 'create'), 403);
         $data = $request->validate(['sale_line_id' => ['required', 'exists:sale_lines,id'], 'returned_on' => ['required', 'date', 'before_or_equal:today'], 'quantity' => ['required', 'numeric', 'min:0.01'], 'refund_amount' => ['nullable', 'numeric', 'min:0'], 'reason' => ['required', 'string', 'max:1000']]);
+        if ($sale->status === 'void') return back()->withErrors(['sale' => 'This record was cancelled and its stock is already back.']);
         $line = $sale->lines()->findOrFail($data['sale_line_id']);
         $returned = (float) SalesReturn::where('sale_line_id', $line->id)->sum('quantity');
         abort_if($returned + (float) $data['quantity'] > (float) $line->quantity, 422, 'Return quantity exceeds the quantity sold.');
@@ -822,6 +836,7 @@ class SalesController extends Controller
 
     private function availableStock(SaleProduct $product): ?float
     {
+        if ($product->code === \App\Services\LitterStock::PRODUCT) return max(0, \App\Services\LitterStock::balance());
         if (! $product->egg_grade_id) {
             return $product->stock_quantity === null ? null : (float) $product->stock_quantity;
         }$grade = DB::table('egg_grades')->where('id', $product->egg_grade_id)->first();
@@ -837,7 +852,7 @@ class SalesController extends Controller
         $eggsPerTray = max(1, (int)($product->eggGrade?->eggs_per_tray ?? DB::table('egg_grades')->where('id', $product->egg_grade_id)->value('eggs_per_tray') ?? 30));
         $collected = (float)DB::table('egg_collection_lines')->join('egg_collections', 'egg_collections.id', '=', 'egg_collection_lines.egg_collection_id')->where('egg_collections.status', 'approved')->where('egg_collection_lines.egg_grade_id', $product->egg_grade_id)->sum('egg_collection_lines.total_eggs');
         $sold = DB::table('sale_lines')->join('sales', 'sales.id', '=', 'sale_lines.sale_id')->where('sale_lines.product_id', $product->id)->where('sales.status', '!=', 'void')->get(['sale_lines.unit','sale_lines.quantity'])->sum(fn ($line) => (float)$line->quantity * ($line->unit === 'egg' ? 1 : $eggsPerTray));
-        $returned = DB::table('sales_returns')->join('sale_lines', 'sale_lines.id', '=', 'sales_returns.sale_line_id')->where('sale_lines.product_id', $product->id)->get(['sale_lines.unit','sales_returns.quantity'])->sum(fn ($line) => (float)$line->quantity * ($line->unit === 'egg' ? 1 : $eggsPerTray));
+        $returned = DB::table('sales_returns')->join('sale_lines', 'sale_lines.id', '=', 'sales_returns.sale_line_id')->join('sales', 'sales.id', '=', 'sale_lines.sale_id')->where('sales.status', '!=', 'void')->where('sale_lines.product_id', $product->id)->get(['sale_lines.unit','sales_returns.quantity'])->sum(fn ($line) => (float)$line->quantity * ($line->unit === 'egg' ? 1 : $eggsPerTray));
 
         return max(0, $collected - $sold + $returned);
     }

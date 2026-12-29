@@ -125,7 +125,7 @@
   @else
   @if(data_get($row?->details,'system_source'))
   <div class="daily-sheet" role="region" aria-label="{{ $unitLabel }} daily report sheet">
-   <h3>BROOKS AGRO FARM LIMITED</h3><h4>{{ Str::upper($unitLabel) }} DAILY REPORT — {{ \Carbon\Carbon::parse($date)->format('d F Y') }}</h4>
+   <h3>{{ mb_strtoupper(config('farm.saved_name') ?? 'Brooks Agro Farm Limited') }}</h3><h4>{{ Str::upper($unitLabel) }} DAILY REPORT — {{ \Carbon\Carbon::parse($date)->format('d F Y') }}</h4>
    <table><thead><tr><th>Unit</th><th>System-generated summary</th><th>Activities and results recorded</th></tr></thead><tbody><tr><td><strong>{{ $unitLabel }}</strong></td><td>{{ $row->summary }}</td><td class="u-pre-line">{{ $row->activities }}</td></tr></tbody></table>
   </div>
   @if($row?->status==='changes_requested')<div class="notice"><strong>CEO requested a correction:</strong> {{ $row->review_note }}</div>@endif

@@ -52,7 +52,7 @@ class FinancePostingController extends Controller
             ->when($type === 'expense', fn ($x) => $x->where('type', 'money_paid'))
             ->when($type === 'transfer', fn ($x) => $x->where('type', 'transfer'))
             ->when($type === 'capital', fn ($x) => $x->where('transaction_category', 'capital_and_equity'))
-            ->when($q !== '', fn ($x) => $x->where(fn ($y) => $y->where('description', 'ilike', "%{$q}%")->orWhere('reference', 'ilike', "%{$q}%")->orWhere('counterparty', 'ilike', "%{$q}%")))
+            ->when($q !== '', fn ($x) => $x->where(fn ($y) => $y->whereLike('description', "%{$q}%")->orWhereLike('reference', "%{$q}%")->orWhereLike('counterparty', "%{$q}%")))
             ->orderByDesc('transaction_date')->orderByDesc('id')->paginate(5, ['*'], 'ppage')->withQueryString();
 
         return view('finance.posting.index', [

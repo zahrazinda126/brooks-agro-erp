@@ -2,6 +2,7 @@
 @section('title', 'On the Farm Now')
 @section('content')
 <div class="page-head"><h2>On the farm now</h2><p>Everyone checked into farm accommodation today, staff and builders alike. Use the headcount for kitchen and welfare planning.</p></div>
+@include('hr.accommodation.tabs', ['view' => 'on-farm'])
 
 <nav class="view-switch" aria-label="Headcount">
     <span aria-current="page">Total <span class="view-switch__count">{{ $people->count() }}</span></span>

@@ -67,8 +67,13 @@ class TemporaryWorkerController extends Controller
             DB::table('staff_accommodation_allocations')->where('employee_id', $employee->id)->whereNull('checked_out_on')
                 ->update(['checked_out_on' => today(), 'checkout_reason' => 'Temporary work ended', 'updated_at' => now()]);
             $employee->forceFill(['end_date' => today(), 'status' => 'terminated'])->save();
+            $employee->disableLogin('temporary worker left the farm.');
             AuditLog::record('temporary_worker_left', $employee, "{$employee->fullName()} left the farm.", null, null, 'hr');
         });
+
+        if (WorkerIssueController::given($employee->id)->isNotEmpty()) {
+            return redirect()->route('employees.leaving', $employee)->with('status', "{$employee->fullName()} checked out.");
+        }
 
         return back()->with('status', "{$employee->fullName()} checked out.");
     }

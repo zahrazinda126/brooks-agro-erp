@@ -8,6 +8,8 @@ use App\Models\EmployeeRecord;
 use App\Models\Communication;
 use App\Models\Attachment;
 use App\Models\AuditLog;
+use App\Models\User;
+use App\Services\AttendanceRecorder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -27,15 +29,32 @@ class EmployeeRecordController extends Controller
         'staff-performance' => ['title' => 'Performance Reviews', 'singular' => 'performance review'],
     ];
 
+    /** The kinds of record this person may open (or, with 'create', may add). @return array<string, array{title: string, singular: string}> */
+    public static function screensFor(User $user, string $ability = 'view'): array
+    {
+        return array_filter(self::SCREENS, fn (string $module) => $module !== 'staff-performance'
+            && ($ability === 'view' ? $user->canAccess($module) : $user->canDo($module, $ability)), ARRAY_FILTER_USE_KEY);
+    }
+
     public function index(Request $request, string $module): View
     {
         $screen = $this->screen($request, $module);
+        $search = trim((string) $request->string('q'));
+
+        // Attendance opens on the daily sheet. The full list is its second tab.
+        if ($module === 'attendance' && $search === '' && $request->query('view') !== 'records') {
+            return app(AttendanceSheetController::class)->show($request);
+        }
 
         return view('hr.records.index', [
             'screen' => $screen,
             'module' => $module,
             'records' => EmployeeRecord::with(['employee.department', 'approver', 'attachments'])
-                ->where('type', $module)->latest('recorded_on')->paginate(25),
+                ->where('type', $module)
+                ->when($search !== '', fn ($records) => $records->whereHas('employee', fn ($people) => $people->where(fn ($match) => $match
+                    ->whereLike('first_name', "%{$search}%")->orWhereLike('last_name', "%{$search}%")->orWhereLike('staff_no', "%{$search}%"))))
+                ->latest('recorded_on')->latest('id')->paginate(25)->withQueryString(),
+            'search' => $search,
         ]);
     }
 
@@ -76,6 +95,16 @@ class EmployeeRecordController extends Controller
             return back()->withErrors(['amount' => 'Enter the amount to deduct.'])->withInput();
         }
 
+        // One attendance record per person per day: a second entry is added to the first.
+        if ($module === 'attendance' && $existing = AttendanceRecorder::recordFor((int) $data['employee_id'], \Illuminate\Support\Carbon::parse($data['recorded_on'])->toDateString())) {
+            $before = $existing->only('details');
+            AttendanceRecorder::addNote($existing, $data['details']);
+            AuditLog::record('updated', $existing, "Added to the attendance record for {$existing->employee_id}.", $before, $existing->only('details'), $module);
+
+            return redirect()->route('hr.records.index', ['module' => $module, 'date' => $existing->recorded_on->toDateString()])
+                ->with('status', 'This person already had an attendance record for that day, so your note was saved on it.');
+        }
+
         $record = EmployeeRecord::create([
             ...$data,
             'type' => $module,
@@ -110,7 +139,7 @@ class EmployeeRecordController extends Controller
                 $request->user()->id, route('hr.records.index', $module, false));
         }
 
-        return redirect()->route('hr.records.index', $module)
+        return redirect()->route('hr.records.index', $module === 'attendance' ? ['module' => $module, 'date' => $record->recorded_on->toDateString()] : $module)
             ->with('status', ucfirst($screen['singular']).' saved.');
     }
 

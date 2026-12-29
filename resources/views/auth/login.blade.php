@@ -14,7 +14,7 @@
 
             <div class="auth-mark">
                 <img class="auth-logo" src="{{ asset('images/logo.png') }}" alt="Brooks Agro Farm logo">
-                <h1>Brooks Agro</h1>
+                <h1>{{ config('farm.saved_name') ?? 'Brooks Agro' }}</h1>
                 <p>Farm Management</p>
             </div>
 
@@ -62,5 +62,6 @@
             </p>
         </div>
     </main>
+<script src="{{ asset('js/password-eye.js') }}?v={{ filemtime(public_path('js/password-eye.js')) }}"></script>
 </body>
 </html>

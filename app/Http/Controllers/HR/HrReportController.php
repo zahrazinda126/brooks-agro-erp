@@ -76,7 +76,7 @@ class HrReportController extends Controller
     {
         return [
             'active_staff' => Employee::active()->count(),
-            'attendance' => EmployeeRecord::where('type', 'attendance')
+            'attendance' => EmployeeRecord::attended()
                 ->whereBetween('recorded_on', [$start, $end])->distinct('employee_id')->count('employee_id'),
             'leave' => EmployeeRecord::where('type', 'leave')
                 ->whereBetween('recorded_on', [$start, $end])->count(),
@@ -106,14 +106,14 @@ class HrReportController extends Controller
         }
 
         $records = EmployeeRecord::with('employee.department')->where('type', $report)
-            ->whereBetween('recorded_on', [$start->toDateString(), $end->toDateString()])
+            ->whereDate('recorded_on', '>=', $start->toDateString())->whereDate('recorded_on', '<=', $end->toDateString())
             ->latest('recorded_on')->get();
         $headers = $report === 'attendance'
-            ? ['Date', 'Staff No.', 'Employee', 'Attendance source']
+            ? ['Date', 'Staff No.', 'Employee', 'Attendance', 'Attendance source']
             : ['Date', 'Staff No.', 'Employee', 'Category / title', 'Amount (UGX)', 'Status', 'Details'];
         $rows = $records->map(function ($record) use ($report) {
             if ($report === 'attendance') {
-                return [$record->recorded_on->format('Y-m-d'), $record->employee->staff_no, $record->employee->fullName(), $record->details];
+                return [$record->recorded_on->format('Y-m-d'), $record->employee->staff_no, $record->employee->fullName(), EmployeeRecord::ATTENDANCE_MARKS[$record->attendanceMark()], $record->details];
             }
             return [$record->recorded_on->format('Y-m-d'), $record->employee->staff_no, $record->employee->fullName(), $record->title ?: $record->category, $record->amount, $record->status, $record->details];
         })->all();

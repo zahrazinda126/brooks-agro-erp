@@ -136,6 +136,8 @@ class ReportCentreController extends Controller
         }
         $units[] = $r('garden', 'Garden Report', 'Plots, planting, field activities, inputs, irrigation, harvest, crop losses and produce sales.',
             'operations.units.report', ['unit' => 'garden'], $allReports || $user->canAccessFarmUnit('garden'));
+        $units[] = $r('garden', 'Agronomist Reports', 'The agronomist\'s daily, monthly and quarterly reports, with the garden\'s figures for the dates.',
+            'garden-reports.index', [], \App\Http\Controllers\Operations\GardenReportController::mayRead($user));
 
         return [
             // One daily report with every unit summarised (choose Day; any other period opens the month).

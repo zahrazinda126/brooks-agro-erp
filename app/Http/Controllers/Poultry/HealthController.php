@@ -33,54 +33,6 @@ class HealthController extends Controller
         return redirect()->route('monitor.health', 'treatments');
     }
 
-    /** Previous Flock health overview; kept for reference, no longer routed. */
-    public function flockOverview(Request $request): View
-    {
-        $user = $request->user();
-
-        $batches = AnimalGroup::with('breed')
-            ->visibleTo($user)
-            ->where('status', 'active')
-            ->orderBy('code')
-            ->get();
-
-        $due        = [];
-        $overdue    = [];
-        $withdrawal = [];
-
-        foreach ($batches as $batch) {
-            foreach ($this->dueFor($batch) as $item) {
-                if ($item['overdue']) {
-                    $overdue[] = $item;
-                } else {
-                    $due[] = $item;
-                }
-            }
-
-            $until = HealthEvent::eggsSafeFrom($batch->id);
-
-            if ($until) {
-                $withdrawal[] = [
-                    'batch'     => $batch,
-                    'until'     => $until,
-                    'days_left' => HealthEvent::daysOfWithdrawalLeft($batch->id),
-                ];
-            }
-        }
-
-        return view('poultry.health.index', [
-            'batches'    => $batches,
-            'due'        => collect($due)->sortBy('days_until')->take(20),
-            'overdue'    => collect($overdue)->sortByDesc('days_late'),
-            'withdrawal' => collect($withdrawal),
-            'recent'     => HealthEvent::with(['batch', 'medication', 'recorder.employee'])
-                                ->visibleTo($user)
-                                ->orderByDesc('occurred_on')
-                                ->limit(15)
-                                ->get(),
-        ]);
-    }
-
     /** One flock's history and what is coming. */
     public function show(Request $request, AnimalGroup $batch): View
     {

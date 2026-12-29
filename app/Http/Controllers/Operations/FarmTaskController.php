@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Operations;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\User;
+use App\Services\LitterStock;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -103,7 +104,7 @@ class FarmTaskController extends Controller
         return DB::table('farm_task_assignments')->join('farm_task_types', 'farm_task_types.id', '=', 'farm_task_assignments.farm_task_type_id')
             ->where('farm_task_assignments.user_id', $user->id)->whereNull('farm_task_assignments.ended_at')
             ->whereDate('starts_on', '<=', today())->where(fn ($q) => $q->whereNull('ends_on')->orWhereDate('ends_on', '>=', today()))
-            ->select('farm_task_assignments.*', 'farm_task_types.name as task_name', 'farm_task_types.measure', 'farm_task_types.sale_product_id')->get();
+            ->select('farm_task_assignments.*', 'farm_task_types.name as task_name', 'farm_task_types.measure', 'farm_task_types.sale_product_id', 'farm_task_types.litter_step')->get();
     }
 
     public function record(Request $request, int $assignment): View
@@ -112,6 +113,7 @@ class FarmTaskController extends Controller
 
         return view('operations.farm-tasks.record', [
             'task' => $task, 'unitName' => self::UNITS[$task->unit_code] ?? $task->unit_code,
+            'houses' => $this->litterHouses($task),
             'recent' => DB::table('farm_task_entries')->where('farm_task_assignment_id', $task->id)->orderByDesc('done_on')->limit(10)->get(),
         ]);
     }
@@ -120,14 +122,17 @@ class FarmTaskController extends Controller
     {
         $user = $request->user();
         $task = $this->workerAssignment($user, $assignment);
+        $houses = $this->litterHouses($task);
         $data = $request->validate([
+            'poultry_house_id' => [$houses ? 'required' : 'exclude', Rule::in($houses?->pluck('id')->all() ?? [])],
             'done_on' => ['required', 'date', 'before_or_equal:today', 'after_or_equal:'.substr((string) $task->starts_on, 0, 10)],
-            'quantity' => [$task->measure ? 'required' : 'nullable', 'numeric', 'min:0.01'],
+            'quantity' => [$task->measure ? 'required' : 'nullable', 'numeric', 'min:0.01', ...($houses ? ['integer'] : [])],
             'details' => [$task->measure ? 'nullable' : 'required', 'string', 'max:2000'],
-        ], ['details.required' => 'Say what was done and where.', 'quantity.required' => 'Enter how much was collected.']);
+        ], ['details.required' => 'Say what was done and where.', 'quantity.required' => $task->litter_step === 'laid' ? 'Enter how many bags were laid.' : 'Enter how much was collected.', 'poultry_house_id.required' => 'Choose the house.', 'quantity.integer' => 'Enter whole bags.']);
         $id = DB::table('farm_task_entries')->insertGetId([
             'farm_task_assignment_id' => $task->id, 'farm_task_type_id' => $task->farm_task_type_id, 'task_name' => $task->task_name,
             'unit_code' => $task->unit_code, 'done_on' => $data['done_on'], 'quantity' => $task->measure ? $data['quantity'] : null,
+            'poultry_house_id' => $data['poultry_house_id'] ?? null,
             'measure' => $task->measure, 'details' => $data['details'] ?? null, 'recorded_by' => $user->id,
             'verification_status' => 'submitted', 'created_at' => now(), 'updated_at' => now(),
         ]);
@@ -138,6 +143,15 @@ class FarmTaskController extends Controller
     }
 
     /* ---------------- helpers ---------------- */
+
+    /** Poultry houses to choose from when the task is collecting or laying litter (empty houses too, as the work is often done then); null for other tasks. */
+    private function litterHouses(object $task): ?Collection
+    {
+        $collecting = $task->sale_product_id && (int) $task->sale_product_id === LitterStock::productId();
+        if (! $collecting && $task->litter_step !== 'laid') return null;
+
+        return DB::table('poultry_houses')->where('is_active', true)->get(['id', 'house_number'])->sortBy('house_number', SORT_NATURAL)->values();
+    }
 
     /** Active staff with a login who are not managers. */
     private function workers(): Collection

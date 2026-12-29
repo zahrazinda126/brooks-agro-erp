@@ -213,7 +213,7 @@ class SectionOverviewController extends Controller
 
         return ['title' => 'People', 'stats' => [
             ['Active staff', number_format($active->count())],
-            ['Present today', number_format(EmployeeRecord::where('type', 'attendance')->whereDate('recorded_on', today())->distinct('employee_id')->count('employee_id'))],
+            ['Present today', number_format(EmployeeRecord::attended()->whereDate('recorded_on', today())->distinct('employee_id')->count('employee_id'))],
             ['HR records awaiting approval', number_format(EmployeeRecord::where('status', 'pending')->count())],
         ], 'charts' => [['title' => 'Staff by department', 'unit' => 'staff', 'horizontal' => true,
             'bars' => $active->groupBy(fn ($e) => $e->department?->name ?? 'No department')->map->count()->sortDesc()

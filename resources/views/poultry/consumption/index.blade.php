@@ -59,7 +59,7 @@
                 <div class="consume-main">
                     <strong>{{ $r->purposeLabel() }}</strong>
                     <span>
-                        {{ $r->batch->code }} · {{ $r->consumed_on->format('j M Y') }}
+                        {{ $r->batch->code }} · @if($r->house){{ $r->house->displayNumber() }} · @endif{{ $r->consumed_on->format('j M Y') }}
                     </span>
                     @if ($r->detail)
                         <em>{{ $r->detail }}</em>

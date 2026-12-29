@@ -23,6 +23,17 @@ class Employee extends Model
         });
     }
 
+    /** Someone who is suspended or has left must not keep a working login. Returns true when one was switched off. */
+    public function disableLogin(string $reason): bool
+    {
+        $account = $this->user()->first();
+        if (! $account?->is_active) return false;
+        $account->forceFill(['is_active' => false, 'failed_login_attempts' => 0, 'locked_until' => null])->save();
+        AuditLog::record('account_disabled', $account, "Account '{$account->username}' disabled: {$reason}", null, null, 'hr');
+
+        return true;
+    }
+
     protected $fillable = [
         'staff_no', 'first_name', 'last_name', 'other_names',
         'phone', 'alt_phone', 'email', 'national_id', 'gender', 'on_payroll',

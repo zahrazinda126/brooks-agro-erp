@@ -5,7 +5,7 @@
 <div class="form-actions"><a class="btn" href="{{ route('finance.reports.export',['report'=>'performance-analysis','from'=>$from,'to'=>$to]) }}">Download Excel</a></div>
 @include('finance.reports._filter')
 <section class="card performance-sheet">
-    <div class="performance-title"><strong>Brooks Agro Farm Limited</strong><span>SUMMARY · {{ \Carbon\Carbon::parse($from)->format('d M Y') }} – {{ \Carbon\Carbon::parse($to)->format('d M Y') }}</span></div>
+    <div class="performance-title"><strong>{{ config('farm.saved_name') ?? 'Brooks Agro Farm Limited' }}</strong><span>SUMMARY · {{ \Carbon\Carbon::parse($from)->format('d M Y') }} – {{ \Carbon\Carbon::parse($to)->format('d M Y') }}</span></div>
     <table>
         <thead><tr><th>Summary Statement of<br>Comprehensive Income</th><th class="num">Actual<br><small>UGX</small></th><th class="num">Budget<br><small>UGX</small></th><th class="num">Variance<br><small>UGX</small></th><th>Management commentary</th></tr></thead>
         <tbody>

@@ -9,11 +9,8 @@ use App\Http\Controllers\HR\EmployeeAccountController;
 use App\Http\Controllers\HR\EmployeeController;
 use App\Http\Controllers\HR\EmployeeRecordController;
 use App\Http\Controllers\HR\HrReportController;
-use App\Http\Controllers\HR\PerformanceController;
 use App\Http\Controllers\HR\FleetController;
-use App\Http\Controllers\HR\WelfareBudgetController;
 use App\Http\Controllers\HR\AccommodationController;
-use App\Http\Controllers\HR\HrDataEntryController;
 use App\Http\Controllers\HR\StaffConsumablesController;
 use App\Http\Controllers\Poultry\BatchController;
 use App\Http\Controllers\Poultry\BreedController;
@@ -36,7 +33,6 @@ use App\Http\Controllers\Finance\FinanceAdministrationController;
 use App\Http\Controllers\ExecutiveController;
 use App\Http\Controllers\Operations\FarmUnitController;
 use App\Http\Controllers\Operations\FeedStockController;
-use App\Http\Controllers\ProductionBudgetController;
 use App\Http\Controllers\DepartmentBudgetController;
 use App\Http\Controllers\SalesController;
 use App\Http\Controllers\GlobalSearchController;
@@ -95,6 +91,9 @@ Route::middleware('auth')->group(function () {
     Route::middleware('password.settled')->group(function () {
 
         Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+        Route::put('/system/settings/identity', [\App\Http\Controllers\SystemSettingsController::class, 'identity'])->name('system.settings.identity');
+        Route::put('/system/settings/configuration', [\App\Http\Controllers\SystemSettingsController::class, 'configuration'])->name('system.settings.configuration');
+        Route::put('/system/switches/{kind}/{code}', [\App\Http\Controllers\SystemSwitchController::class, 'update'])->whereIn('kind', ['role', 'department', 'module'])->name('system.switches.update');
         Route::post('/export/page', [\App\Http\Controllers\PageExportController::class, 'store'])->name('page.export');
         // Landing page for grouped Monitor tabs (Health & Treatment, Feeds Management).
         // Health & Treatment across every animal unit on one page.
@@ -171,14 +170,14 @@ Route::middleware('auth')->group(function () {
         Route::post('/hr/vehicles', [FleetController::class, 'storeVehicle'])->name('hr.vehicles.store');
         Route::get('/payroll', [PayrollController::class, 'index'])->name('payroll.index');
         Route::get('/my-salary-balance', [PayrollController::class, 'myBalance'])->name('payroll.my-balance');
-        Route::get('/salary-accounts/{employee}', [PayrollController::class, 'salaryAccount'])->name('payroll.salary-accounts.show');
+        Route::get('/salary-accounts/{employee}', [PayrollController::class, 'salaryAccount'])->withTrashed()->name('payroll.salary-accounts.show');
         Route::post('/payroll/generate', [PayrollController::class, 'generate'])->name('payroll.generate');
         Route::get('/payroll/{payroll}', [PayrollController::class, 'show'])->name('payroll.show');
         Route::put('/payroll/{payroll}/lines/{line}', [PayrollController::class, 'updateLine'])->name('payroll.lines.update');
         Route::post('/payroll/{payroll}/submit', [PayrollController::class, 'submit'])->name('payroll.submit');
+        Route::post('/payroll/{payroll}/reopen', [PayrollController::class, 'reopen'])->name('payroll.reopen');
         Route::post('/payroll/{payroll}/pay', [PayrollController::class, 'fund'])->name('payroll.pay');
         Route::get('/payroll/{payroll}/lines/{line}/withdraw', [PayrollController::class, 'withdrawalForm'])->name('payroll.lines.withdraw-form');
-        Route::post('/payroll/{payroll}/lines/{line}/withdraw', [PayrollController::class, 'withdraw'])->name('payroll.lines.withdraw');
         Route::get('/search', GlobalSearchController::class)->name('search.index');
         Route::get('/sales', [SalesController::class, 'index'])->name('sales.index');
         Route::post('/sales/daily-balancing/close', [SalesController::class, 'closeDailyBalance'])->name('sales.balancing.close');
@@ -204,8 +203,12 @@ Route::middleware('auth')->group(function () {
         Route::post('/operations/feed-mixing/{dispatch}/receive', [\App\Http\Controllers\Operations\FeedMixingController::class, 'receive'])->whereNumber('dispatch')->name('operations.feed-mixing.receive');
         Route::post('/operations/feed-mixing/stores', [\App\Http\Controllers\Operations\FeedMixingController::class, 'saveStore'])->name('operations.feed-mixing.stores');
         Route::post('/operations/feed-mixing/houses', [\App\Http\Controllers\Operations\FeedMixingController::class, 'assignHouses'])->name('operations.feed-mixing.houses');
-        Route::get('/hr/staff-welfare-budget', [WelfareBudgetController::class, 'index'])->name('hr.welfare-budget.index');
-        Route::get('/hr/data-entry', [HrDataEntryController::class, 'index'])->name('hr.data-entry.index');
+        // Old addresses: each of these jobs now has one page, so saved links still lead somewhere.
+        foreach (['/hr/staff-welfare-budget', '/production/finance-draft-budget'] as $oldBudgetPage) {
+            Route::get($oldBudgetPage, fn (\Illuminate\Http\Request $request) => redirect()->route('department-budget.index', array_filter($request->only('week'))));
+        }
+        Route::redirect('/hr/data-entry', '/hr/employees');
+        Route::redirect('/hr/performance', '/poultry/performance');
         Route::get('/hr/accommodation', [AccommodationController::class, 'index'])->name('hr.accommodation.index');
         Route::get('/hr/consumables', [StaffConsumablesController::class, 'index'])->name('hr.consumables.index');
         Route::get('/hr/on-the-farm', [AccommodationController::class, 'onFarm'])->name('hr.on-farm');
@@ -220,20 +223,18 @@ Route::middleware('auth')->group(function () {
         Route::post('/hr/accommodation/assignments/{allocation}/checkout', [AccommodationController::class, 'checkout'])->name('hr.accommodation.assignments.checkout');
         Route::post('/hr/accommodation/items', [AccommodationController::class, 'storeItem'])->name('hr.accommodation.items.store');
         Route::post('/hr/accommodation/items/{item}/return', [AccommodationController::class, 'returnItem'])->name('hr.accommodation.items.return');
-        Route::post('/hr/staff-welfare-budget/template', [WelfareBudgetController::class, 'loadTemplate'])->name('hr.welfare-budget.template');
-        Route::post('/hr/staff-welfare-budget', [WelfareBudgetController::class, 'store'])->name('hr.welfare-budget.store');
-        Route::put('/hr/staff-welfare-budget/{budget}', [WelfareBudgetController::class, 'update'])->name('hr.welfare-budget.update');
-        Route::delete('/hr/staff-welfare-budget/{budget}', [WelfareBudgetController::class, 'destroy'])->name('hr.welfare-budget.destroy');
         Route::get('/operations/reports/export', [FarmUnitController::class, 'reportExport'])->name('operations.reports.export');
-        Route::get('/production/finance-draft-budget', [ProductionBudgetController::class, 'financeDraft'])->name('production.finance-draft.index');
-        Route::post('/production/finance-draft-budget', [ProductionBudgetController::class, 'addFinanceDraftLine'])->name('production.finance-draft.store');
-        Route::put('/production/finance-draft-budget/{budget}', [ProductionBudgetController::class, 'updateFinanceDraftLine'])->name('production.finance-draft.update');
-        Route::delete('/production/finance-draft-budget/{budget}', [ProductionBudgetController::class, 'deleteFinanceDraftLine'])->name('production.finance-draft.delete');
         Route::get('/department/weekly-budget', [DepartmentBudgetController::class, 'index'])->name('department-budget.index');
         Route::post('/department/weekly-budget', [DepartmentBudgetController::class, 'store'])->name('department-budget.store');
         Route::post('/department/weekly-budget/submit', [DepartmentBudgetController::class, 'submit'])->name('department-budget.submit');
         Route::put('/department/weekly-budget/{budget}', [DepartmentBudgetController::class, 'update'])->name('department-budget.update');
         Route::delete('/department/weekly-budget/{budget}', [DepartmentBudgetController::class, 'destroy'])->name('department-budget.destroy');
+        // The agronomist's daily, monthly and quarterly reports to the Production Manager.
+        Route::get('/garden-reports', [\App\Http\Controllers\Operations\GardenReportController::class, 'index'])->name('garden-reports.index');
+        Route::get('/garden-reports/write', [\App\Http\Controllers\Operations\GardenReportController::class, 'write'])->name('garden-reports.write');
+        Route::post('/garden-reports', [\App\Http\Controllers\Operations\GardenReportController::class, 'save'])->name('garden-reports.save');
+        Route::get('/garden-reports/{report}', [\App\Http\Controllers\Operations\GardenReportController::class, 'show'])->whereNumber('report')->name('garden-reports.show');
+        Route::post('/garden-reports/{report}/review', [\App\Http\Controllers\Operations\GardenReportController::class, 'review'])->whereNumber('report')->name('garden-reports.review');
         Route::get('/operations/units/{unit}', [FarmUnitController::class, 'index'])->name('operations.units.index');
         Route::get('/operations/units/{unit}/report', [FarmUnitController::class, 'unitReport'])->name('operations.units.report');
         Route::get('/operations/units/{unit}/export', [FarmUnitController::class, 'export'])->name('operations.units.export');
@@ -268,6 +269,17 @@ Route::middleware('auth')->group(function () {
         Route::delete('/construction/{project}/workers/{worker}', [\App\Http\Controllers\ConstructionController::class, 'removeWorker'])->whereNumber(['project', 'worker'])->name('construction.workers.destroy');
         Route::post('/construction/{project}/materials', [\App\Http\Controllers\ConstructionController::class, 'addMaterial'])->whereNumber('project')->name('construction.materials.store');
         Route::delete('/construction/{project}/materials/{material}', [\App\Http\Controllers\ConstructionController::class, 'removeMaterial'])->whereNumber(['project', 'material'])->name('construction.materials.destroy');
+        // Poultry litter: bags by house, sold and used by the farm.
+        Route::get('/litter', [\App\Http\Controllers\Operations\LitterController::class, 'index'])->name('litter.index');
+        Route::post('/litter', [\App\Http\Controllers\Operations\LitterController::class, 'store'])->name('litter.store');
+        Route::put('/litter/{use}', [\App\Http\Controllers\Operations\LitterController::class, 'update'])->whereNumber('use')->name('litter.update');
+        Route::post('/litter/{use}/cancel', [\App\Http\Controllers\Operations\LitterController::class, 'cancel'])->whereNumber('use')->name('litter.cancel');
+        Route::post('/litter/{use}/decide', [\App\Http\Controllers\Operations\LitterController::class, 'decide'])->whereNumber('use')->name('litter.decide');
+        Route::get('/litter/new', [\App\Http\Controllers\Operations\LitterOrderController::class, 'index'])->name('litter.new');
+        Route::post('/litter/new', [\App\Http\Controllers\Operations\LitterOrderController::class, 'place'])->name('litter.orders.store');
+        Route::post('/litter/new/send', [\App\Http\Controllers\Operations\LitterOrderController::class, 'send'])->name('litter.send');
+        Route::post('/litter/new/{order}/decide', [\App\Http\Controllers\Operations\LitterOrderController::class, 'decide'])->whereNumber('order')->name('litter.orders.decide');
+        Route::post('/litter/new/{order}/cancel', [\App\Http\Controllers\Operations\LitterOrderController::class, 'cancel'])->whereNumber('order')->name('litter.orders.cancel');
         // Paid farm tasks: the Production Manager assigns, the worker records, a supervisor confirms.
         Route::get('/farm-tasks', [\App\Http\Controllers\Operations\FarmTaskController::class, 'index'])->name('farm-tasks.index');
         Route::post('/farm-tasks/assign', [\App\Http\Controllers\Operations\FarmTaskController::class, 'assign'])->name('farm-tasks.assign');
@@ -284,6 +296,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/executive/{screen}', [ExecutiveController::class, 'index'])->name('executive.index');
         Route::put('/executive/security/roles/{role}', [ExecutiveController::class, 'updatePermissions'])->name('executive.permissions.update');
         Route::post('/executive/security/accounts/{account}/reset-password', [ExecutiveController::class, 'resetAccountPassword'])->name('executive.accounts.reset-password');
+        Route::post('/executive/security/accounts/{account}/toggle', [ExecutiveController::class, 'toggleAccount'])->name('executive.accounts.toggle');
         Route::get('/messages', [CommunicationController::class, 'index'])->name('communications.index');
         Route::post('/messages/{communication}/read', [CommunicationController::class, 'markRead'])->name('communications.read');
         Route::get('/directives', [ExecutiveFollowUpController::class, 'index'])->name('directives.index');
@@ -311,23 +324,16 @@ Route::middleware('auth')->group(function () {
         Route::post('/finance/transactions/{transaction}/reverse', [TransactionController::class, 'reverse'])->name('finance.transactions.reverse');
         Route::get('/finance/general-ledger', [TransactionController::class, 'generalLedger'])->name('finance.general-ledger.index');
         Route::get('/finance/receivables', [ReceivableController::class, 'index'])->name('finance.receivables.index');
-        Route::post('/finance/receivables', [ReceivableController::class, 'store'])->name('finance.receivables.store');
-        Route::post('/finance/receivables/payment', [ReceivableController::class, 'recordPayment'])->name('finance.receivables.payment');
         Route::post('/finance/receivables/prepayment', [ReceivableController::class, 'recordPrepayment'])->name('finance.receivables.prepayment');
-        Route::post('/finance/receivables/apply-prepayment', [ReceivableController::class, 'applyPrepayment'])->name('finance.receivables.apply-prepayment');
         Route::get('/finance/payables', [AccountingController::class, 'payables'])->name('finance.payables.index');
         Route::post('/finance/payables', [AccountingController::class, 'storePayable'])->name('finance.payables.store');
         Route::post('/finance/payables/{payable}/approve-variance', [AccountingController::class, 'approveFeedVariance'])->name('finance.payables.approve-variance');
         Route::post('/finance/batch-orders', [AccountingController::class, 'storeBatchOrder'])->name('finance.batch-orders.store');
         Route::post('/finance/batch-orders/{batchOrder}/payments', [AccountingController::class, 'payBatchOrder'])->name('finance.batch-orders.payments.store');
         Route::get('/finance/budgets', [AccountingController::class, 'budgets'])->name('finance.budgets.index');
-        Route::post('/finance/budgets', [AccountingController::class, 'storeBudget'])->name('finance.budgets.store');
         Route::put('/finance/budgets/{budget}', [AccountingController::class, 'updateBudget'])->name('finance.budgets.update');
-        Route::put('/finance/budgets', [AccountingController::class, 'updateWeeklyBudget'])->name('finance.budgets.update-weekly');
         Route::post('/finance/budgets/submit', [AccountingController::class, 'submitBudget'])->name('finance.budgets.submit');
         Route::post('/finance/budgets/revise', [AccountingController::class, 'reviseBudget'])->name('finance.budgets.revise');
-        Route::post('/finance/budgets/weekly-template', [AccountingController::class, 'seedWeeklyBudget'])->name('finance.budgets.weekly-template');
-        Route::delete('/finance/budgets/{budget}', [AccountingController::class, 'destroyBudget'])->name('finance.budgets.destroy');
         Route::get('/finance/assets', [AccountingController::class, 'assets'])->name('finance.assets.index');
         Route::get('/finance/assets/register', [AccountingController::class, 'createAsset'])->name('finance.assets.create');
         Route::post('/finance/assets', [AccountingController::class, 'storeAsset'])->name('finance.assets.store');
@@ -358,7 +364,6 @@ Route::middleware('auth')->group(function () {
         Route::get('/hr/reports', [HrReportController::class, 'index'])->name('hr.reports.index');
         Route::get('/hr/reports/export', [HrReportController::class, 'export'])->name('hr.reports.export');
         Route::get('/hr/kpi-dashboard', [HrReportController::class, 'kpis'])->name('hr.kpis.index');
-        Route::get('/hr/performance', [PerformanceController::class, 'index'])->name('hr.performance.index');
 
         /* ---------- Human Resources ---------- */
         Route::prefix('hr')->group(function () {
@@ -373,9 +378,23 @@ Route::middleware('auth')->group(function () {
                 ->middleware('module:hr,create')->name('employees.store');
 
             Route::get('/employees/{employee}/national-id-photo', [EmployeeController::class, 'nationalIdPhoto'])
-                ->middleware('module:hr')->name('employees.national-id-photo');
+                ->withTrashed()->middleware('module:hr')->name('employees.national-id-photo');
             Route::get('/employees/{employee}', [EmployeeController::class, 'show'])
-                ->middleware('module:hr')->name('employees.show');
+                ->withTrashed()->middleware('module:hr')->name('employees.show');
+
+            // Leaving: what came back, and the bed set free. Removed workers can be opened and brought back.
+            Route::get('/employees/{employee}/leaving', [\App\Http\Controllers\HR\WorkerLeavingController::class, 'show'])
+                ->withTrashed()->middleware('module:hr')->name('employees.leaving');
+            Route::post('/employees/{employee}/leaving', [\App\Http\Controllers\HR\WorkerLeavingController::class, 'store'])
+                ->withTrashed()->middleware('module:hr')->name('employees.leaving.store');
+            Route::post('/employees/{employee}/restore', [EmployeeController::class, 'restore'])
+                ->withTrashed()->middleware('module:hr,delete')->name('employees.restore');
+
+            // Straight after registering: the worker's room and what they were given.
+            Route::get('/employees/{employee}/room-and-items', [\App\Http\Controllers\HR\WorkerIssueController::class, 'show'])
+                ->middleware('module:hr')->name('employees.issue');
+            Route::post('/employees/{employee}/room-and-items', [\App\Http\Controllers\HR\WorkerIssueController::class, 'store'])
+                ->middleware('module:hr')->name('employees.issue.store');
 
             Route::get('/employees/{employee}/edit', [EmployeeController::class, 'edit'])
                 ->middleware('module:hr,edit')->name('employees.edit');
@@ -407,6 +426,7 @@ Route::middleware('auth')->group(function () {
 
             // Keep the former HR asset-register link working for bookmarks and open tabs.
             Route::get('/records/assets', fn () => redirect()->route('finance.assets.index'));
+            Route::post('/attendance-sheet', [\App\Http\Controllers\HR\AttendanceSheetController::class, 'save'])->name('hr.attendance.save');
             Route::get('/records/{module}', [EmployeeRecordController::class, 'index'])
                 ->name('hr.records.index');
             Route::get('/records/{module}/create', [EmployeeRecordController::class, 'create'])
@@ -484,8 +504,8 @@ Route::middleware('auth')->group(function () {
             Route::get('/today/{batch}/feed', [DailyEntryController::class, 'feedForm'])
                 ->middleware('module:feed-consumption')->name('daily.feed');
             // Worker reports added after the Farm Hub survey: water, sick birds, problems (checked by the supervisor).
-            foreach (['water' => 'water', 'sick-birds' => 'sick_birds', 'problem' => 'problem'] as $path => $reportType) {
-                $name = ['water' => 'daily.water', 'sick_birds' => 'daily.sick', 'problem' => 'daily.problem'][$reportType];
+            foreach (['water' => 'water', 'sick-birds' => 'sick_birds', 'problem' => 'problem', 'litter' => 'litter'] as $path => $reportType) {
+                $name = ['water' => 'daily.water', 'sick_birds' => 'daily.sick', 'problem' => 'daily.problem', 'litter' => 'daily.litter'][$reportType];
                 Route::get('/today/{batch}/'.$path, [\App\Http\Controllers\Poultry\HouseReportController::class, 'form'])->defaults('type', $reportType)->name($name);
                 Route::post('/today/{batch}/'.$path, [\App\Http\Controllers\Poultry\HouseReportController::class, 'store'])->defaults('type', $reportType)->name($name.'.store');
             }

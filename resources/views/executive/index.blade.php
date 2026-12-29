@@ -1,13 +1,18 @@
 @extends('layouts.app')
 @section('title', $title)
 @section('content')
+@php $settingsTab = $screen === 'security' ? 'users' : (in_array(request('tab'), ['identity', 'switches', 'configuration', 'numbering'], true) ? request('tab') : 'identity'); $onlyAdmin = $user->isSystemAdministrator() && $user->roles->pluck('code')->push($user->role?->code)->intersect(['ceo', 'director'])->isEmpty(); @endphp
 <div class="executive-workspace executive-workspace--{{ $screen }}">
+@if($onlyAdmin)
+@include('partials.system-settings-tabs', ['tab' => $settingsTab])
+@else
 <header class="executive-workspace__head"><div><p class="eyebrow">Chief Executive Office</p><h2>{{ $title }}</h2><p>Executive oversight based on current system records.</p></div><div class="executive-workspace__period">{{ now()->format('F Y') }}</div></header>
 <nav class="executive-workspace__nav" aria-label="CEO workspace">
 @foreach(['kpis'=>'Dashboard','reports'=>'Reports','messages'=>'Messages','notifications'=>'Approvals','security'=>'Users','settings'=>'Settings'] as $key=>$label)
     <a class="{{ $screen===$key?'is-active':'' }}" href="{{ route('executive.index',['screen'=>$key]) }}">{{ $label }}</a>
 @endforeach
 </nav>
+@endif
 
 @if($screen === 'kpis')
 <div class="exec-kpi-grid">
@@ -59,14 +64,12 @@
 @if(session('credentials'))
 @php($credentials=session('credentials'))
 <section class="credentials" role="status">
-    <div><p class="card-label">Temporary sign-in details</p><h3>Password reset successfully</h3><p>Give these details directly to the account owner. The temporary password is shown only once and must be changed at the next sign-in.</p></div>
+    <div><p class="card-label">Temporary sign-in details</p><h3>Password reset successfully</h3><p>Give these details directly to the account owner. The temporary password is shown only once and must be changed at the next sign-in.@if($credentials['disabled'] ?? false) <strong>This login is still disabled: activate it before they sign in.</strong>@endif</p></div>
     <div class="credentials-pair"><span>Username</span><strong class="mono">{{ $credentials['username'] }}</strong></div>
     <div class="credentials-pair"><span>Temporary password</span><strong class="mono">{{ $credentials['password'] }}</strong></div>
 </section>
 @endif
-<div class="exec-kpi-grid exec-kpi-grid--compact"><article class="exec-kpi exec-kpi--positive"><span class="exec-kpi__icon">✅</span><div><small>Active accounts</small><strong>{{ $data->where('is_active',true)->count() }}</strong></div></article><article class="exec-kpi exec-kpi--danger"><span class="exec-kpi__icon">🔒</span><div><small>Inactive accounts</small><strong>{{ $data->where('is_active',false)->count() }}</strong></div></article><article class="exec-kpi exec-kpi--warning"><span class="exec-kpi__icon">🕒</span><div><small>Never signed in</small><strong>{{ $data->whereNull('last_login_at')->count() }}</strong></div></article><article class="exec-kpi"><span class="exec-kpi__icon">🛡️</span><div><small>Roles represented</small><strong>{{ $data->pluck('role.name')->filter()->unique()->count() }}</strong></div></article></div>
-<div class="exec-panel"><div class="exec-panel__head"><div><p class="card-label">Access directory</p><h3>User accounts</h3>@if(auth()->user()->roles->pluck('code')->push(auth()->user()->role?->code)->contains('director'))<a class="btn btn--quiet btn--small u-mt-12" href="{{ route('executive.index', ['screen' => 'permissions']) }}">Role permissions ›</a>@endif</div><label class="exec-search">Search <input id="accountSearch" type="search" placeholder="Name, role or department"></label></div><div class="table-wrap"><table class="exec-table" id="accountTable"><thead><tr><th>User</th><th>Role</th><th>Department</th><th>Status</th><th>Last login</th><th>Account action</th></tr></thead><tbody>@foreach($data as $account)<tr><td><div class="user-cell"><span class="user-avatar">{{ strtoupper(substr($account->name,0,1)) }}</span><div><strong>{{ $account->name }}</strong><small>{{ '@'.$account->username }}</small></div></div></td><td><span class="role-chip">{{ $account->role?->name ?? 'Unassigned' }}</span></td><td>{{ $account->department?->name ?? 'Not assigned' }}</td><td><span class="status-pill status-pill--{{ $account->is_active?'active':'inactive' }}">{{ $account->is_active?'Active':'Inactive' }}</span></td><td>{{ $account->last_login_at ? \Carbon\Carbon::parse($account->last_login_at)->format('d M Y, H:i') : 'Never' }}</td><td>@if(($user->role?->code === 'system-admin' || $user->roles->contains('code','system-admin')) && $account->id !== $user->id)<form method="POST" action="{{ route('executive.accounts.reset-password',$account) }}">@csrf<button class="btn btn--quiet btn--inline" onclick="return confirm('Reset the password for this account? The current password will stop working immediately.')">Reset password</button></form>@else<span class="muted">Protected</span>@endif</td></tr>@endforeach</tbody></table></div></div><script>document.getElementById('accountSearch')?.addEventListener('input',function(){const q=this.value.toLowerCase();document.querySelectorAll('#accountTable tbody tr').forEach(row=>row.hidden=!row.textContent.toLowerCase().includes(q));});</script>
-
+@include('partials.accounts-list')
 @elseif($screen === 'permissions')
 @if($permissionData)
 <section class="exec-panel permission-manager">
@@ -87,6 +90,8 @@
     @else<p class="muted">No junior roles are available to manage.</p>@endif
 </section>
 @endif
+@elseif($onlyAdmin)
+@include('partials.system-settings', ['tab' => $settingsTab])
 @else
 <section class="settings-intro"><div><p class="card-label">Administration settings</p><h3>What these controls do</h3><p>These are the company-wide rules used automatically by Finance, HR, security, inventory and reporting. They are not daily records.</p></div><span>{{ $data->count() }} controls configured</span></section>
 <div class="settings-groups">

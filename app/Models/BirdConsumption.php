@@ -19,7 +19,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class BirdConsumption extends Model
 {
     protected $fillable = [
-        'animal_group_id', 'department_id', 'consumed_on', 'quantity',
+        'animal_group_id', 'poultry_house_id', 'department_id', 'consumed_on', 'quantity',
         'purpose', 'detail', 'estimated_value',
         'authorised_by', 'authorised_name',
         'recorded_by', 'recorded_at',
@@ -39,6 +39,11 @@ class BirdConsumption extends Model
     public function batch(): BelongsTo
     {
         return $this->belongsTo(AnimalGroup::class, 'animal_group_id');
+    }
+
+    public function house(): BelongsTo
+    {
+        return $this->belongsTo(PoultryHouse::class, 'poultry_house_id');
     }
 
     public function department(): BelongsTo
@@ -67,7 +72,8 @@ class BirdConsumption extends Model
             return $query;
         }
 
-        return $query->whereIn('department_id', $user->departmentIds());
+        // Whoever may see the flock may see what was taken from it.
+        return $query->whereIn('animal_group_id', AnimalGroup::visibleTo($user)->select('id'));
     }
 
     public function scopeUnconfirmed($query)

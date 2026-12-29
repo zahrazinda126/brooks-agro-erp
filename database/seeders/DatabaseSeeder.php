@@ -22,6 +22,10 @@ class DatabaseSeeder extends Seeder
             EggGradeSimplificationSeeder::class,
             FinanceStructureSeeder::class,
             OperationalProtocolSeeder::class,
+            BirdConsumptionAccessSeeder::class, // after the protocol seeder, which clears these roles' approvals
+            AgronomistRoleSeeder::class,
+            GardenDepartmentSeeder::class,
+            StoreAccessSeeder::class, // needs the roles
         ]);
     }
 }

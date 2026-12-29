@@ -82,6 +82,14 @@ Access comes from module permissions, roles and departments. Some operations als
 | Worker / data-entry account | Operational entries available for the person's assigned work and access. Data-entry-only accounts go directly to daily work. |
 | System administrator | Broad setup and access where the role is assigned. The old administrator login was removed in the fresh-start reset. |
 
+**System administrator's screens.** The dashboard shows whether the system is up, refused sign-ins, who is signed in, accounts needing attention, sign-ins over 14 days, accounts by role and recent activity. The menu has Dashboard, Employees, Audit trail, Messages and Settings (tabs: Users & roles, Farm identity, System switches, Configuration, Numbering); every other screen is under **All farm screens**. The administrator's audit trail covers the whole system, sign-ins included; Finance still sees only its own areas.
+
+**System switches.** On the dashboard the System Administrator can switch roles, departments and modules off and on. A switched-off role or main department cannot sign in and open sessions end. A switched-off module, or a farm department (Poultry, Goats, Rabbits, Dogs, Garden), has its pages refused for everyone and its links removed. Nothing is deleted and recorded figures still count in totals. The System Administrator role, the "All" department, Users, Settings and the audit trail always stay on. Each change is in the audit trail. The page lists are in `app/Services/SystemSwitches.php`; add new screens there.
+
+**Farm identity and configuration.** The farm name, telephone, address and email saved under Settings replace the values in `config/farm.php` everywhere they are shown. Configuration lists only settings the code obeys; the rest appear under "Not connected yet". When code starts to read a setting, add it to `SystemSettings::EDITABLE`.
+
+**HR Manager's dashboard.** Shows active staff, who is present and on leave today, contracts ending within 30 days or already past their end date (the newest contract on file decides, otherwise the expected end date on the staff file), payroll, penalties to decide and incomplete staff files. The earlier trend charts are at the bottom under **Trends and comparison with last year**. Figures come from `app/Services/HrOverview.php`.
+
 These are functional descriptions, not a complete permission matrix. Role and store grants in the database determine actual access.
 
 ### Dashboards
@@ -141,6 +149,8 @@ Login uses the exact username and password. Passwords are stored as one-way hash
 
 Repeated failures can cause a temporary lockout. Password-change requirements, expiry settings and disabled-account checks are implemented. A dedicated password-change page remains accessible when the user must change their password. There is no public self-registration route.
 
+Marking a worker as Suspended or Left, or checking out a temporary worker, also disables their login. Setting them back to Active does not turn the login on again: HR enables it separately, and cannot do so while the worker is suspended or has left.
+
 The Director password was reset at the user's request during setup. Its value is not included in this document. Other retained accounts did not automatically receive that same password.
 
 ## 4. Poultry batches, houses and daily records
@@ -174,6 +184,8 @@ Batch editing is controlled. A manager requests permission with a reason, and th
 Workers can record egg collections, deaths/culls, feed consumption and feed servings where permitted. Records link to batches and, where supplied, houses. Egg entries include collection dates/times, sessions, quantities/grades and additional measurements supported by the form.
 
 Supervision and review use their own statuses and permissions. Production reports combine these entries so managers do not have to recreate every observation as a separate report.
+
+Birds used on the farm are taken from the batch and from the house they came from. A house is freed for the next batch when its last bird leaves or when its batch is closed.
 
 ## 5. Mortality assessment
 
@@ -255,6 +267,8 @@ The **Add weight entry** button is below the supplier weighing table, aligned ri
 
 Feed balances are calculated from stock movements. The feed-issue service checks available stock and rejects an issue larger than the balance. Its database locking is intended to keep concurrent issues from using the same available stock twice.
 
+Feed figures are the day's total for a house. Saving again corrects a figure that is not yet approved. An approved figure is kept: a higher total adds the difference as a new record to check, and a lower total is refused.
+
 The dashboard's daily feed estimate is a planning indicator. It should not be confused with a supplier delivery, a confirmed receipt or an actual feed-use entry.
 
 ### General inventory
@@ -271,6 +285,8 @@ Use the relevant unit rather than entering a goat, rabbit or garden activity as 
 
 The detailed record types vary by unit. The controller's unit configuration determines the available forms; a feature supported for one species should not be assumed to exist identically for all others.
 
+In production records, **Animals sold** reduces the group's count. **Product sale** is for milk, meat and similar, and does not change the count.
+
 ## 9. Sales and customer accounts
 
 The sales module supports sales entry, product stock views, setup, reports, analysis, daily balancing and a receipt archive. Products cover eggs, poultry, other livestock, milk, manure, garden products and other configured sale categories.
@@ -283,6 +299,8 @@ The sales module supports sales entry, product stock views, setup, reports, anal
 6. Review daily cash and record the Finance handover/closure.
 
 Supported payment methods in the sales controller include cash, bank, agent, mobile money, in-kind, prepayment and farm consumption. Available choices depend on the operation. Receipts, payments, approval and stock effects are related but distinct; recording a sale does not mean it is fully paid.
+
+Farm products taken for internal use leave stock when they are entered. If Finance or the CEO rejects the request, the stock or birds are put back and the expense is reversed. If the birds' old house now holds another batch, they return to the batch count only and must be given a house.
 
 Price changes have a request/decision workflow. Off-layer poultry sales can identify their source houses. Customer account screens support contact details, account history and balances. Daily balancing includes prior cash, receipts, transfers and Finance closure; uploaded deposit/payment receipts provide supporting records.
 
@@ -318,6 +336,8 @@ Customer prepayments and revenue are treated differently in several report calcu
 ### Budgets and purchases
 
 Department weekly budgets, production draft inputs, HR welfare budgets and Finance budget preparation support submission and approval. Funding decisions can be recorded on budget lines. Purchases have their own submission and review statuses.
+
+- **Customer balances:** when Finance records a payment against a sales invoice, the sale is paid down as well. Sales cannot collect more than the invoice still owes.
 
 A weekly-draft service prepares department drafts from the latest plan. Its scheduled command runs daily at 00:10 and is designed to avoid duplicate initialisation for the same week. This can create new draft records after a fresh-start reset as ordinary application activity resumes.
 
@@ -359,6 +379,11 @@ Prepare payroll → Review/approve → Fund selected employees
 
 Partial funding is supported. Staff not selected for funding remain waiting. Withdrawals require a date, amount, method, reference and confirmation and cannot exceed the available funded balance. Statuses distinguish funded, partly funded, partly paid and paid. Employees have salary-balance views where permitted.
 
+- **Rejected payroll:** HR reopens it as a draft, corrects it and submits it again. It keeps its payroll number, and the earlier rejection stays in its approval history.
+- **Advances and penalties:** each one is closed only when a funded payroll has deducted it in full. Anything recorded late, reduced by HR to an instalment, or larger than the pay can cover stays due and is proposed on the next payroll.
+- **Salary withdrawals:** Finance records them in the Transaction Centre. They always leave the Staff Salary Holding Account, because funding has already taken the money out of the bank or cash account.
+- **Employees with no net pay:** they need no funding and do not keep a payroll open.
+
 ### Other HR operations
 
 - Staff welfare budgeting and template entry.
@@ -366,7 +391,8 @@ Partial funding is supported. Staff not selected for funding remain waiting. Wit
 - Welfare/accommodation items, issue and return tracking.
 - Company vehicle registration, fleet records and fuel receipt support.
 - Visitor registration and checkout.
-- HR data-entry, reports and KPI views.
+- HR reports and KPI views, opened from the Report centre.
+- One attendance record per person per day. If the system already marked someone present, or HR records the same day again, the note is saved on the existing record.
 
 ## 13. Reports, search and communications
 

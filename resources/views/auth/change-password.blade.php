@@ -62,5 +62,6 @@
             </form>
         </div>
     </main>
+<script src="{{ asset('js/password-eye.js') }}?v={{ filemtime(public_path('js/password-eye.js')) }}"></script>
 </body>
 </html>

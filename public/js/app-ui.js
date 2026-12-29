@@ -64,9 +64,67 @@
         else window.addEventListener('resize', set);
     }
 
-    function revealActiveTab() {
-        var active = document.querySelector('#contextNavLinks [aria-current="page"]');
-        if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest', inline: 'center' });
+    /* Section tabs never scroll: the ones that do not fit move into a "More" menu.
+       The current tab always stays on the line. */
+    function fitTabs() {
+        var bar = document.getElementById('contextNav');
+        var links = document.getElementById('contextNavLinks');
+        if (!bar || !links || !links.children.length) return;
+        var more = document.createElement('div');
+        more.className = 'context-nav__more';
+        more.hidden = true;
+        more.innerHTML = '<button type="button" aria-expanded="false" aria-controls="contextNavMenu">More</button><div class="context-nav__menu" id="contextNavMenu" hidden></div>';
+        links.after(more);
+        var button = more.firstChild;
+        var menu = more.lastChild;
+        var open = function (state) { menu.hidden = !state; button.setAttribute('aria-expanded', String(state)); };
+        button.addEventListener('click', function () { open(menu.hidden); });
+        document.addEventListener('click', function (event) { if (!more.contains(event.target)) open(false); });
+        document.addEventListener('keydown', function (event) { if (event.key === 'Escape' && !menu.hidden) { open(false); button.focus(); } });
+
+        var tabs = Array.from(links.children);
+        var fit = function () {
+            open(false);
+            tabs.forEach(function (tab) { links.appendChild(tab); });
+            more.hidden = false;
+            var gap = parseFloat(getComputedStyle(links).columnGap) || 0;
+            var outer = function (el) { return el.getBoundingClientRect().width + (parseFloat(getComputedStyle(el).marginLeft) || 0); };
+            var space = bar.clientWidth;
+            Array.from(bar.children).forEach(function (el) {
+                if (el === links || el === more || !el.offsetWidth) return;
+                /* The first control is pushed right with an automatic margin, which is free space, not width. */
+                space -= el.matches('.context-nav__print, .context-nav__export') ? el.getBoundingClientRect().width + 20 : outer(el);
+            });
+            var widths = tabs.map(function (tab) { return tab.getBoundingClientRect().width + gap; });
+            var total = widths.reduce(function (sum, width) { return sum + width; }, -gap);
+            if (total <= space) { more.hidden = true; return; }
+            space -= outer(more);
+            var currentAt = tabs.findIndex(function (tab) { return tab.matches('[aria-current="page"]'); });
+            var used = currentAt >= 0 ? widths[currentAt] - gap : -gap;
+            var full = false;
+            tabs.forEach(function (tab, index) {
+                if (index === currentAt) return;
+                if (!full && used + widths[index] <= space) { used += widths[index]; return; }
+                full = true;
+                menu.appendChild(tab);
+            });
+        };
+        fit();
+        var lastWidth = bar.clientWidth;
+        window.addEventListener('resize', function () { if (bar.clientWidth !== lastWidth) { lastWidth = bar.clientWidth; fit(); } });
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+    }
+
+    /* The tab line gets a background only while it is frozen over the page. */
+    function markStuckTabs() {
+        var bar = document.getElementById('contextNav');
+        if (!bar) return;
+        var check = function () {
+            var stuck = window.scrollY > 0 && bar.getBoundingClientRect().top <= (parseFloat(getComputedStyle(bar).top) || 0) + 1;
+            bar.classList.toggle('is-stuck', stuck);
+        };
+        window.addEventListener('scroll', check, { passive: true });
+        check();
     }
 
     /* 4. Standard "Export to Excel" on every screen, always in the same place (the tab bar).
@@ -221,6 +279,12 @@
         return cardRows(content, function (el) { return el.closest('[data-no-export], .no-export, dialog, form, nav'); }).length > 0;
     }
 
+    /* A page's own Print or Download button that does the same as the one in the bar. */
+    function hideRepeat(control) {
+        control.hidden = true;
+        control.style.setProperty('display', 'none', 'important');
+    }
+
     function addPrintButton() {
         var bar = document.getElementById('contextNav');
         var content = document.querySelector('main.content');
@@ -228,10 +292,11 @@
         var button = document.createElement('button');
         button.type = 'button';
         button.className = 'context-nav__print';
-        button.textContent = 'Print / PDF';
+        button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V4h10v5M7 17H4v-7h16v7h-3M7 14h10v6H7z"/></svg><span>Print / PDF</span>';
         button.title = 'Print this page, or choose "Save as PDF" to download it';
         button.addEventListener('click', function () { window.print(); });
         bar.appendChild(button);
+        if (button.offsetWidth) content.querySelectorAll('button[onclick="window.print()"]').forEach(hideRepeat);
     }
 
     function addExportButton() {
@@ -239,14 +304,18 @@
         var content = document.querySelector('main.content');
         if (!bar || !content || !document.querySelector('meta[name="page-export-url"]')) return;
         if (!hasExportable(content)) return;
-        var own = content.querySelector('a[href*="/export"]:not([href*="/export/page"])');
+        /* One report on the page: this button downloads it and the page's own button goes.
+           Several reports: each keeps its own button, and this one exports what the page shows. */
+        var ownLinks = Array.from(content.querySelectorAll('a[href*="/export"]:not([href*="/export/page"])'));
+        var own = ownLinks.length && ownLinks.every(function (link) { return link.href === ownLinks[0].href; }) ? ownLinks[0] : null;
         var button = document.createElement('button');
         button.type = 'button';
         button.className = 'context-nav__export';
-        button.textContent = 'Export to Excel';
+        button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Export to Excel</span>';
         button.title = own ? 'Download the full report in Excel' : 'Download what this page shows in Excel';
         button.addEventListener('click', function () { if (own) window.location.href = own.href; else exportPage(); });
         bar.appendChild(button);
+        if (own && button.offsetWidth) ownLinks.forEach(hideRepeat);
     }
 
     /* 5. One way to get somewhere: links on the page that go where a tab in the bar (or the
@@ -359,7 +428,7 @@
         });
     }
 
-    function init() { wrapTables(document); trackTopbar(); hideDuplicateLinks(); moveBarActions(); addPrintButton(); addExportButton(); decorateForms(); setTimeout(revealActiveTab, 0); }
+    function init() { wrapTables(document); trackTopbar(); hideDuplicateLinks(); moveBarActions(); addPrintButton(); addExportButton(); decorateForms(); fitTabs(); markStuckTabs(); }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
     else init();
 })();

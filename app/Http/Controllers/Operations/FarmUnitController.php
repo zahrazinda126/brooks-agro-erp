@@ -15,6 +15,7 @@ use App\Models\EggCollection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
@@ -279,7 +280,17 @@ class FarmUnitController extends Controller
         elseif($section==='mortality'){$d=$request->validate(['livestock_group_id'=>['required','exists:livestock_groups,id'],'occurred_on'=>['required','date'],'quantity'=>['required','integer','min:1'],'suspected_cause'=>['nullable','string','max:180'],'disposal_method'=>['nullable','string','max:120'],'notes'=>['nullable','string','max:2000']]);abort_if($d['quantity']>$group->current_quantity,422,'Mortality cannot exceed the current group quantity.');DB::transaction(function()use($d,$request){DB::table('livestock_mortality_records')->insert($d+['status'=>'pending_assessment','recorded_by'=>$request->user()->id,'created_at'=>now(),'updated_at'=>now()]);DB::table('livestock_groups')->where('id',$d['livestock_group_id'])->decrement('current_quantity',$d['quantity']);});
             // Like poultry: the manager is asked to examine why the animals died.
             app(\App\Services\CommunicationService::class)->toRole('production-manager',"Deaths recorded in {$group->group_code}",$request->user()->displayName()." recorded {$d['quantity']} ".strtolower(self::UNITS[$unit]['name'])." death(s) in {$group->group_code}. Please examine the cause.",$request->user()->id,route('operations.livestock.examine',$unit,false));}
-        else{$d=$request->validate(['livestock_group_id'=>['required','exists:livestock_groups,id'],'recorded_on'=>['required','date'],'production_type'=>['required','in:milk,births,weight,sale,other'],'quantity'=>['required','numeric','min:0.01'],'measure_unit'=>['required','string','max:40'],'value'=>['nullable','numeric','min:0'],'notes'=>['nullable','string','max:2000']]);DB::transaction(function()use($d,$request){DB::table('livestock_production_records')->insert($d+['recorded_by'=>$request->user()->id,'created_at'=>now(),'updated_at'=>now()]);if($d['production_type']==='births')DB::table('livestock_groups')->where('id',$d['livestock_group_id'])->increment('current_quantity',(int)$d['quantity']);});}
+        else{$d=$request->validate(['livestock_group_id'=>['required','exists:livestock_groups,id'],'recorded_on'=>['required','date'],'production_type'=>['required','in:milk,births,weight,animal_sale,sale,other'],'quantity'=>['required','numeric','min:0.01'],'measure_unit'=>['required_unless:production_type,animal_sale','nullable','string','max:40'],'value'=>['nullable','numeric','min:0'],'notes'=>['nullable','string','max:2000']]);
+            if($d['production_type']==='sale'&&preg_match('/\b(animals?|heads?|goats?|kids?|does?|bucks?|rabbits?|dogs?|pupp(y|ies))\b/i',$d['measure_unit']))throw ValidationException::withMessages(['production_type'=>'To record animals leaving the group, choose "Animals sold". "Product sale" is for milk, meat and similar.']);
+            DB::transaction(function()use($d,$request){
+                if($d['production_type']==='animal_sale'){
+                    $current=(int)DB::table('livestock_groups')->where('id',$d['livestock_group_id'])->lockForUpdate()->value('current_quantity');
+                    if(floor((float)$d['quantity'])!==(float)$d['quantity'])throw ValidationException::withMessages(['quantity'=>'Enter a whole number of animals.']);
+                    if($d['quantity']>$current)throw ValidationException::withMessages(['quantity'=>'Only '.number_format($current).' animals are in this group.']);
+                    $d['measure_unit']='animals';
+                    DB::table('livestock_groups')->where('id',$d['livestock_group_id'])->decrement('current_quantity',(int)$d['quantity']);
+                }
+                DB::table('livestock_production_records')->insert($d+['recorded_by'=>$request->user()->id,'created_at'=>now(),'updated_at'=>now()]);if($d['production_type']==='births')DB::table('livestock_groups')->where('id',$d['livestock_group_id'])->increment('current_quantity',(int)$d['quantity']);});}
         AuditLog::record('livestock_'.$section.'_recorded',null,self::UNITS[$unit]['name'].' '.$section.' record saved.',null,['group'=>$group->group_code],$unit);
         if(in_array($section,['feed','vaccination','deworming','spraying','treatment','mortality','production'],true)) app(\App\Services\CommunicationService::class)->recordAwaitingReview($unit,now(),ucfirst($section).' record for '.$group->group_code,$request->user()->id);return back()->with('status',ucfirst($section).' record saved.');
     }

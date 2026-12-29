@@ -2,6 +2,8 @@
 
 @section('title', $employee->fullName())
 
+@push('styles')<link rel="stylesheet" href="{{ asset('css/system-admin.css') }}?v={{ filemtime(public_path('css/system-admin.css')) }}">@endpush
+
 @section('content')
 
     {{-- Shown once, immediately after an account is created or reset.
@@ -35,20 +37,35 @@
     @endif
 
     <div class="page-head page-head--split">
-        <div>
+        <div class="staff-head">
+            <span class="staff-head__mark" aria-hidden="true">{{ Str::upper(Str::substr($employee->first_name, 0, 1).Str::substr($employee->last_name, 0, 1)) }}</span>
+            <div>
             <h2>{{ $employee->fullName() }}</h2>
             <p>
                 <span class="mono">{{ $employee->staff_no }}</span>
                 · {{ $employee->job_title ?: ucfirst($employee->employment_type) }}
                 @if ($employee->status !== 'active')
-                    <span class="pill pill--muted">{{ $employee->status === 'terminated' ? 'Left' : 'Suspended' }}</span>
+                    <span class="pill pill--muted">{{ $employee->trashed() ? 'Removed' : ($employee->status === 'terminated' ? 'Left' : 'Suspended') }}</span>
                 @endif
             </p>
+            </div>
         </div>
 
-        @if ($user->canDo('hr', 'edit'))
+        <div class="form-actions">
+        @if ($employee->trashed())
+            @if ($user->canDo('hr', 'delete'))<form method="POST" action="{{ route('employees.restore', $employee) }}" data-confirm="Bring {{ $employee->fullName() }} back to the register? Their login stays off until you enable it.">@csrf<button class="btn btn--inline">Bring back</button></form>@endif
+        @elseif ($user->canDo('hr', 'edit'))
             <a class="btn btn--quiet btn--inline" href="{{ route('employees.edit', $employee) }}">Edit staff details</a>
         @endif
+        @if ($addKinds)
+            <details class="staff-add" data-keep-link>
+                <summary class="btn btn--inline">+ Add record</summary>
+                <div>
+                    @foreach ($addKinds as $kind => $screen)<a href="{{ route('hr.records.create', ['module' => $kind, 'employee' => $employee->id]) }}">{{ $screen['title'] }}</a>@endforeach
+                </div>
+            </details>
+        @endif
+        </div>
     </div>
 
     <div class="detail-grid">
@@ -106,6 +123,19 @@
             @endif
         </div>
 
+        <div class="card">
+            <p class="card-label">Room and items</p>
+            <dl class="facts">
+                <dt>Room</dt><dd>{{ $room ? $room->hostel.', Room '.$room->room_number : 'None' }}</dd>
+                <dt>Items</dt><dd>{{ $given->groupBy('item_name')->map(fn ($rows, $name) => (float) $rows->sum('quantity').' '.$name)->join(', ') ?: 'None' }}</dd>
+            </dl>
+            @if ($employee->status === 'active' && ($user->canDo('hr', 'create') || $user->canDo('hr', 'edit')))
+                <a class="btn btn--quiet btn--inline" href="{{ route('employees.issue', $employee) }}" data-keep-link>{{ $room ? 'Add items' : 'Give room or items' }}</a>
+            @elseif ($employee->status === 'terminated' && ($room || $given->isNotEmpty()) && ($user->canDo('hr', 'create') || $user->canDo('hr', 'edit')))
+                <a class="btn btn--quiet btn--inline" href="{{ route('employees.leaving', $employee) }}" data-keep-link>Record what was returned</a>
+            @endif
+        </div>
+
         {{-- The login. Separate from everything above on purpose. --}}
         <div class="card">
             <p class="card-label">System login</p>
@@ -150,6 +180,8 @@
                         </form>
                     </div>
                 @endif
+            @elseif ($removedLogin)
+                <p class="muted u-m0-b14">Switched off when {{ $employee->first_name }} was removed.</p>
             @else
                 <p class="muted u-m0-b14">
                     No login. {{ $employee->first_name }} cannot sign in — which is normal for
@@ -169,6 +201,29 @@
         </div>
     </div>
 
+    @if ($recordKinds)
+        <section class="sys-panel acct acct--stack staff-history" data-keep-link>
+            <header><h3>Records</h3>@if (isset($recordKinds['attendance']))<small>Last attendance: {{ $lastAttendance?->recorded_on->format('j M Y') ?? 'none yet' }}</small>@endif</header>
+            @if ($records->isEmpty())
+                <p class="sys-empty">No other records for {{ $employee->first_name }} yet.</p>
+            @else
+                <div class="sys-scroll"><table>
+                    <thead><tr><th>Record</th><th>Date</th><th>Amount</th><th>Status</th></tr></thead>
+                    <tbody>
+                    @foreach ($records as $record)
+                        <tr>
+                            <td><a class="staff-name" href="{{ route('hr.records.index', ['module' => $record->type, 'q' => $employee->staff_no]) }}"><strong>{{ $recordKinds[$record->type]['title'] }}</strong><small>{{ Str::limit($record->title ?: ($record->details ?: ''), 80) }}</small></a></td>
+                            <td data-label="Date">{{ $record->recorded_on->format('j M Y') }}@if ($record->ends_on) to {{ $record->ends_on->format('j M Y') }}@endif</td>
+                            <td data-label="Amount">{{ $record->amount ? 'UGX '.number_format((float) $record->amount) : 'None' }}</td>
+                            <td data-label="Status"><span class="status-pill status-pill--{{ $record->status === 'pending' ? 'pending' : 'active' }} acct__status">{{ ucfirst($record->status) }}</span></td>
+                        </tr>
+                    @endforeach
+                    </tbody>
+                </table></div>
+            @endif
+        </section>
+    @endif
+
     @if ($employee->notes)
         <div class="card">
             <p class="card-label">Notes</p>
@@ -180,8 +235,8 @@
         <a class="btn btn--quiet btn--inline" href="{{ route('employees.index') }}">Back to register</a>
     </p>
 
-    @if($user->canDo('hr', 'delete') && $employee->user?->id !== $user->id)
-        <section class="danger-zone"><div><strong>Remove worker</strong><p>Disables their login and removes them from the active register. Payroll, approvals and audit history are retained.</p></div><form method="POST" action="{{ route('employees.destroy',$employee) }}">@csrf @method('DELETE')<button class="btn btn--danger" onclick="return confirm('Remove {{ $employee->fullName() }} and disable their login? Historical records will be retained.')">Remove worker</button></form></section>
+    @if(! $employee->trashed() && $user->canDo('hr', 'delete') && $employee->user?->id !== $user->id)
+        <section class="danger-zone"><div><strong>Remove worker</strong><p>Next you record what they returned. Their login is switched off and their records are kept.</p></div><a class="btn btn--danger btn--inline" href="{{ route('employees.leaving', ['employee' => $employee, 'remove' => 1]) }}" data-keep-link>Remove worker</a></section>
     @endif
 
 @endsection

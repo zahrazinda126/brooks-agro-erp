@@ -32,6 +32,19 @@
                 @error('animal_group_id')<p class="field-error">{{ $message }}</p>@enderror
             </div>
 
+            <div class="field @error('poultry_house_id') field--error @enderror">
+                <label for="poultry_house_id">Which house</label>
+                <select id="poultry_house_id" name="poultry_house_id">
+                    <option value="">Not from a house (e.g. sick bay)</option>
+                    @foreach ($houses as $h)
+                        <option value="{{ $h->id }}" data-batch="{{ $h->animal_group_id }}" @selected((int) old('poultry_house_id') === $h->id)>
+                            {{ $h->displayNumber() }} ({{ number_format($h->bird_quantity) }} birds)
+                        </option>
+                    @endforeach
+                </select>
+                @error('poultry_house_id')<p class="field-error">{{ $message }}</p>@enderror
+            </div>
+
             <div class="field @error('consumed_on') field--error @enderror">
                 <label for="consumed_on">Date taken <span class="req">required</span></label>
                 <input id="consumed_on" name="consumed_on" type="date"
@@ -131,5 +144,21 @@
         <a class="btn btn--quiet btn--inline" href="{{ route('consumption.index') }}">Cancel</a>
     </div>
 </form>
+
+<script>
+(function () {
+    // Offer only the chosen flock's houses.
+    var flock = document.getElementById('animal_group_id'), house = document.getElementById('poultry_house_id');
+    var options = Array.from(house.options).filter(function (o) { return o.value; });
+    function sync() {
+        options.forEach(function (o) { o.hidden = o.disabled = o.dataset.batch !== flock.value; });
+        var chosen = house.options[house.selectedIndex], own = options.filter(function (o) { return ! o.disabled; });
+        // Only one house: choose it. Several: the person must say which.
+        if (! chosen.value || chosen.disabled) house.value = own.length === 1 ? own[0].value : '';
+    }
+    flock.addEventListener('change', sync);
+    sync();
+})();
+</script>
 
 @endsection

@@ -27,9 +27,9 @@ class ConstructionTest extends TestCase
         DB::table('inventory_store_role')->insert(['inventory_store_id' => $buildingStore, 'role_id' => $storeRole->id, 'can_view' => 1, 'can_receive' => 1, 'can_issue' => 1, 'can_adjust' => 0, 'can_view_value' => 1, 'created_at' => now(), 'updated_at' => now()]);
 
         // HR registers a builder who is not paid through payroll, and gives him a room.
-        $base = ['last_name' => 'Builder', 'employment_type' => 'temporary', 'status' => 'active', 'base_salary' => 0, 'pay_frequency' => 'monthly'];
+        $base = ['last_name' => 'Builder', 'employment_type' => 'temporary', 'status' => 'active', 'hire_date' => today()->toDateString(), 'base_salary' => 0, 'pay_frequency' => 'monthly'];
         $this->actingAs($hr)->post(route('employees.store'), ['first_name' => 'Musa', 'phone' => '0700000201', 'on_payroll' => 0] + $base)->assertSessionHasNoErrors();
-        $this->actingAs($hr)->post(route('employees.store'), ['first_name' => 'Staff', 'phone' => '0700000202', 'base_salary' => 300000] + $base)->assertSessionHasNoErrors();
+        $this->actingAs($hr)->post(route('employees.store'), ['first_name' => 'Staff', 'phone' => '0700000202', 'base_salary' => 300000, 'employment_type' => 'permanent'] + $base)->assertSessionHasNoErrors();
         $builder = Employee::where('first_name', 'Musa')->firstOrFail();
         $this->assertFalse((bool) $builder->on_payroll);
         $this->assertTrue((bool) Employee::where('first_name', 'Staff')->value('on_payroll'), 'on payroll by default');
@@ -85,7 +85,7 @@ class ConstructionTest extends TestCase
 
         // HR's Temporary Workers page: the helper is waiting for a room; HR assigns one, and later checks him out.
         $this->actingAs($hr)->get(route('hr.temporary.index'))->assertOk()->assertSee('Peter Helper')->assertSee('No room yet');
-        $this->actingAs($hr)->post(route('hr.temporary.room', $helper), ['staff_hostel_room_id' => $room])->assertStatus(422); // Musa's room is full
+        $this->actingAs($hr)->post(route('hr.temporary.room', $helper), ['staff_hostel_room_id' => $room])->assertSessionHasErrors(['action' => 'That room has no free bed.']); // Musa's room is full
         $room2 = DB::table('staff_hostel_rooms')->insertGetId(['staff_hostel_id' => $hostel, 'room_number' => '4', 'created_at' => now(), 'updated_at' => now()]);
         $this->actingAs($hr)->post(route('hr.temporary.room', $helper), ['staff_hostel_room_id' => $room2])->assertSessionHasNoErrors();
         $this->actingAs($hr)->post(route('hr.temporary.checkout', $helper))->assertSessionHasNoErrors();

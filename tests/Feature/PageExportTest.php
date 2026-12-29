@@ -41,6 +41,6 @@ class PageExportTest extends TestCase
     public function test_empty_pages_are_refused(): void
     {
         $user = User::create(['username'=>'export-test','name'=>'Export Test','password'=>'password','is_active'=>true,'must_change_password'=>false]);
-        $this->actingAs($user)->post(route('page.export'), ['payload' => json_encode(['title' => 'Nothing', 'tables' => []])])->assertStatus(422);
+        $this->actingAs($user)->post(route('page.export'), ['payload' => json_encode(['title' => 'Nothing', 'tables' => []])])->assertRedirect()->assertSessionHasErrors(['action' => 'There is nothing on this page to export.']);
     }
 }

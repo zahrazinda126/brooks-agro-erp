@@ -32,6 +32,7 @@ class InventoryRequest extends Model
      */
     private const APPROVER_BY_ROLE = [
         'veterinary-officer' => 'production-manager',
+        'agronomist' => 'production-manager',
         'daily-supervisor' => 'production-manager',
         'poultry-attendant' => 'production-manager',
         'casual-worker' => 'production-manager',
@@ -67,7 +68,7 @@ class InventoryRequest extends Model
         // The most senior role the person holds decides (a manager who is also a supervisor asks the CEO).
         foreach (['director', 'ceo', 'system-admin', 'pa', 'personal-assistant', 'production-manager', 'hr-manager',
             'finance-manager', 'sales-manager', 'inventory-officer', 'store-keeper', 'cashier', 'department-manager',
-            'veterinary-officer', 'daily-supervisor', 'poultry-attendant', 'casual-worker'] as $code) {
+            'veterinary-officer', 'agronomist', 'daily-supervisor', 'poultry-attendant', 'casual-worker'] as $code) {
             if ($codes->contains($code)) {
                 return self::APPROVER_BY_ROLE[$code];
             }

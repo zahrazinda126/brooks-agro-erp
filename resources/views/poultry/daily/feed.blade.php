@@ -25,7 +25,7 @@
 @if(auth()->user()->isDataEntryOnly())
 {{-- Poultry attendant: the feed arrives already mixed, so there is one thing to say, like Deaths: how much was given. --}}
 {{-- Just a Back button: the screen name and batch line were removed at the user's request. --}}
-<div class="entry-head entry-head--back"><a class="btn btn--quiet btn--inline entry-back" href="{{ route('daily.index') }}">&larr; Back</a></div>
+<div class="entry-head entry-head--back"><a class="btn btn--quiet btn--inline entry-back" href="{{ route('daily.index', ['house' => $selectedHouse->id]) }}">&larr; Back</a></div>
 @if ($errors->any())<div class="notice notice--alarm">{{ $errors->first() }}</div>@endif
 <form method="POST" action="{{ route('daily.feed-given.store', $batch) }}">
     @csrf
@@ -33,7 +33,7 @@
     <div class="ask">
         <p class="ask-q">How many kilograms of feed did you give today?</p>
         @if($selectedHouse->feed_store_id)<p class="house-fixed" style="margin-bottom:8px">From <strong>{{ \Illuminate\Support\Facades\DB::table('inventory_stores')->where('id', $selectedHouse->feed_store_id)->value('name') }}</strong> · {{ \App\Support\MixedFeedStock::kg(\App\Support\MixedFeedStock::balance($selectedHouse->feed_store_id, 'feed-given:house-'.$selectedHouse->id.':'.now()->toDateString())) }} kg available</p>@endif
-        <p class="ask-hint">All the mixed feed you gave this house today.@if($mixedToday) You already saved {{ rtrim(rtrim(number_format($mixedToday, 1), '0'), '.') }} kg today; saving again replaces it.@endif</p>
+        <p class="ask-hint">All the mixed feed you gave this house today.@if($mixedToday) You already saved {{ rtrim(rtrim(number_format($mixedToday, 1), '0'), '.') }} kg today; enter the new total for the day.@endif</p>
         <div class="big-counter">
             <button type="button" class="big-step" data-target="feedKg" data-step="-5" aria-label="Five kg less">&minus;</button>
             <input type="number" id="feedKg" name="quantity_kg" class="big-val" value="{{ old('quantity_kg', $mixedToday ?: 0) }}" min="0" max="20000" step="0.1" inputmode="decimal">
@@ -105,7 +105,7 @@ document.querySelectorAll('.big-step').forEach(function (b) {
 
 @if ($existing->isNotEmpty())
     <div class="notice">
-        You already recorded feed for this flock today. Saving again will replace it.
+        You already recorded feed for this flock today. Enter the day's total: saving again replaces anything not yet approved.
     </div>
 @endif
 
@@ -131,7 +131,10 @@ document.querySelectorAll('.big-step').forEach(function (b) {
         <div class="feed-list">
             @foreach ($feeds as $feed)
                 @php
-                    $row      = $existing->firstWhere('feed_type_id', $feed->id);
+                    $rows     = $existing->where('feed_type_id', $feed->id);
+                    $row      = $rows->first();
+                    // Approved plus later additions: show the day's total as one weight.
+                    if ($rows->count() > 1) $row = (clone $row)->forceFill(['bags' => 0, 'quantity_kg' => $rows->sum('quantity_kg')]);
                     $chosen   = old("use.{$feed->id}", $row ? '1' : null);
                     $suits    = $feed->suitsWeek($weeks);
                     $bagKg    = (int) old("kg.{$feed->id}", $row->kg_per_bag ?? $feed->default_kg_per_bag);
@@ -207,8 +210,8 @@ document.querySelectorAll('.big-step').forEach(function (b) {
                                     <button type="button" class="step" data-step="-5" aria-label="Five kg less">&minus;</button>
                                     <input type="number" class="step-val step-val--wide" data-loose
                                            name="loose_kg[{{ $feed->id }}]"
-                                           value="{{ old("loose_kg.{$feed->id}", ($row && $row->bags === 0) ? (int) $row->quantity_kg : 0) }}"
-                                           min="0" max="20000" step="1" inputmode="numeric">
+                                           value="{{ old("loose_kg.{$feed->id}", ($row && $row->bags === 0) ? (float) $row->quantity_kg : 0) }}"
+                                           min="0" max="20000" step="any" inputmode="decimal">
                                     <button type="button" class="step" data-step="5" aria-label="Five kg more">+</button>
                                 </div>
                             </div>
@@ -249,7 +252,7 @@ document.querySelectorAll('.big-step').forEach(function (b) {
         var loose = block.querySelector('[data-loose-toggle]').checked;
 
         if (loose) {
-            return parseInt(block.querySelector('[data-loose]').value, 10) || 0;
+            return parseFloat(block.querySelector('[data-loose]').value) || 0;
         }
 
         var bags = parseInt(block.querySelector('[data-bags]').value, 10) || 0;

@@ -4,13 +4,8 @@
 <div class="page-head page-head--split"><div><p class="eyebrow">Human Resources</p><h2>Staff accommodation</h2><p>Hostel capacity, room occupancy, worker allocations and issued welfare items.</p></div><a class="btn btn--quiet btn--inline" href="{{ route('employees.index') }}">Back to staff</a></div>
 @if(session('status'))<div class="saved"><strong>{{ session('status') }}</strong></div>@endif
 @if($errors->any())<div class="notice notice--alarm"><strong>{{ $errors->first() }}</strong></div>@endif
-<nav class="form-actions accommodation-page-buttons" aria-label="Accommodation pages">
- <a class="btn btn--inline {{ in_array($view,['rooms','overview','hostels','add-room'],true) ? '' : 'btn--quiet' }}" href="{{ route('hr.accommodation.index',['view'=>'rooms']) }}">Room Register</a>
- <a class="btn btn--inline {{ $view==='allocations' ? '' : 'btn--quiet' }}" href="{{ route('hr.accommodation.index',['view'=>'allocations']) }}">Worker Allocations</a>
- <a class="btn btn--inline {{ $view==='items' ? '' : 'btn--quiet' }}" href="{{ route('hr.accommodation.index',['view'=>'items']) }}">Hostel Items</a>
-</nav>
+@include('hr.accommodation.tabs')
 @if($view==='rooms' && $canManage)<div class="form-actions accommodation-setup-links"><a class="btn btn--quiet btn--inline" href="{{ route('hr.accommodation.index',['view'=>'hostels']) }}">Add hostel/building</a><a class="btn btn--quiet btn--inline" href="{{ route('hr.accommodation.index',['view'=>'add-room']) }}">Add room and bed spaces</a></div>@endif
-@push('styles')<style>.accommodation-page-buttons{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px;padding:0;border:0}.accommodation-page-buttons .btn--inline{min-height:36px;padding:7px 12px;font-size:.82rem}</style>@endpush
 
 @if($view==='overview')
 <form method="GET" action="{{ route('hr.accommodation.index') }}" class="card filters"><input type="hidden" name="view" value="overview"><div class="field"><label>Hostel</label><select name="hostel"><option value="">All hostels</option>@foreach($hostelOptions as $hostel)<option value="{{ $hostel->name }}" @selected(($filters['hostel'] ?? '') === $hostel->name)>{{ $hostel->name }}</option>@endforeach</select></div><div class="field"><label>Availability</label><select name="availability"><option value="">All availability</option><option value="available" @selected(($filters['availability'] ?? '') === 'available')>Has available spaces</option><option value="full" @selected(($filters['availability'] ?? '') === 'full')>Full</option></select></div><div class="field field--actions"><button class="btn btn--inline">Filter</button><a class="btn btn--quiet btn--inline" href="{{ route('hr.accommodation.index') }}">Clear</a></div></form>

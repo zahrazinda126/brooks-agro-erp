@@ -12,13 +12,16 @@ use App\Models\InventoryMovement;
 use App\Models\InventoryStore;
 use App\Models\Payable;
 use App\Models\PayablePayment;
+use App\Models\PayrollRun;
 use App\Models\Receivable;
 use App\Models\ReceivablePayment;
 use App\Models\SalesCustomer;
 use App\Models\Sale;
 use App\Models\Employee;
 use App\Models\StaffSalaryWalletTransaction;
+use App\Services\PayrollSettlement;
 use Carbon\Carbon;
+use App\Services\NewLitter;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -39,7 +42,7 @@ class TransactionController extends Controller
         if ($view === 'staff') {
             $search = trim((string) $request->query('search'));
             $staff = Employee::with(['department', 'role'])->active()
-                ->when($search, fn ($query) => $query->where(fn ($name) => $name->where('first_name', 'ilike', "%{$search}%")->orWhere('last_name', 'ilike', "%{$search}%")->orWhere('staff_no', 'ilike', "%{$search}%")))
+                ->when($search, fn ($query) => $query->where(fn ($name) => $name->whereLike('first_name', "%{$search}%")->orWhereLike('last_name', "%{$search}%")->orWhereLike('staff_no', "%{$search}%")))
                 ->orderBy('first_name')->orderBy('last_name')->get();
             $walletBalances = StaffSalaryWalletTransaction::selectRaw("employee_id, sum(case when type='credit' then amount else -amount end) as balance")->groupBy('employee_id')->pluck('balance', 'employee_id');
             $staff->each(fn ($employee) => $employee->setAttribute('wallet_balance', (float) ($walletBalances[$employee->id] ?? 0)));
@@ -81,9 +84,9 @@ class TransactionController extends Controller
         }
         if ($r->filled('search')) {
             $search = '%'.$r->string('search')->trim()->toString().'%';
-            $q->where(fn($query) => $query->where('entry_account','ilike',$search)
-                ->orWhere('sub_account','ilike',$search)->orWhere('description','ilike',$search)
-                ->orWhere('counterparty','ilike',$search)->orWhere('reference','ilike',$search));
+            $q->where(fn($query) => $query->whereLike('entry_account', $search)
+                ->orWhereLike('sub_account', $search)->orWhereLike('description', $search)
+                ->orWhereLike('counterparty', $search)->orWhereLike('reference', $search));
         }
 
         $transactions = $q->oldest('transaction_date')->oldest('id')->get();
@@ -182,6 +185,12 @@ class TransactionController extends Controller
         $configured = Schema::hasTable('finance_payment_accounts') ? DB::table('finance_payment_accounts')->where('is_active', true)->orderBy('name')->pluck('name')->all() : [];
         $farmAccounts = array_values(array_unique(array_merge($configured, ['Cash on Hand', 'Petty Cash (UGX)', 'Petty Cash (USD)', 'Centenary Bank - Sales', 'Centenary Bank - Operations', 'Centenary Bank - Garden', 'In-kind / Barter Clearing'], FinancialTransaction::query()->whereNotNull('account')->distinct()->orderBy('account')->pluck('account')->all())));
         $paymentMethods = Schema::hasTable('finance_payment_methods') ? DB::table('finance_payment_methods')->where('is_active', true)->orderBy('name')->get() : collect([(object) ['code' => 'cash', 'name' => 'Cash'], (object) ['code' => 'bank', 'name' => 'Bank'], (object) ['code' => 'mobile_money', 'name' => 'Mobile money'], (object) ['code' => 'credit', 'name' => 'Credit'], (object) ['code' => 'in_kind', 'name' => 'In kind / barter']]);
+        // Buying an approved new-litter order: the form opens filled in with what the order already says.
+        if ($r->filled('litter_order') && ! $r->session()->hasOldInput() && $order = DB::table('litter_orders')->where('status', 'approved')->find((int) $r->query('litter_order'))) {
+            $r->session()->now('_old_input', ['litter_order_id' => $order->id, 'transaction_category' => 'purchase', 'account_group' => 'Cost of Sales', 'entry_account' => 'Husks',
+                'department_id' => (string) Department::where('code', 'production')->value('id'), 'cost_centre' => 'Poultry', 'quantity' => NewLitter::leftToBuy($order), 'inventory_unit' => 'bag',
+                'inventory_store_id' => NewLitter::storeId(), 'inventory_location' => 'Main Store', 'description' => 'New litter ('.strtolower(NewLitter::TYPES[$order->litter_type][1]).'), order '.NewLitter::number($order->id)]);
+        }
         $receivables = Receivable::where('status', 'open')->orderBy('customer_name')->get();
         $payables = Payable::where('status', 'open')->orderBy('supplier_name')->get();
         $entryTypes = config('finance_entry.types');
@@ -251,6 +260,20 @@ class TransactionController extends Controller
             $data['account'] = $r->validate(['account' => ['required', Rule::in($allowedSettlementAccounts)]])['account'];
         }
         $trackInventory = $data['transaction_category'] === 'purchase' && (bool) ($inventory['track_inventory'] ?? false);
+        $litterOrder = null;
+        if ($r->filled('litter_order_id')) {
+            $litterOrder = DB::table('litter_orders')->where('status', 'approved')->find((int) $r->input('litter_order_id'));
+            $left = $litterOrder ? NewLitter::leftToBuy($litterOrder) : 0;
+            $problem = match (true) {
+                ! $litterOrder => 'This new litter order is not approved, or it has changed. Open it again from the Litter page.',
+                $data['transaction_category'] !== 'purchase' || $data['entry_account'] !== 'Husks' || ($data['payment_kind'] ?? 'general') !== 'general' => 'New litter is bought under Cost of Sales, Husks, as a new payment.',
+                empty($data['quantity']) || fmod((float) $data['quantity'], 1) != 0 => 'Enter how many whole bags were bought.',
+                (float) $data['quantity'] > $left => 'Only '.number_format($left).' bags are left to buy on this order.',
+                default => null,
+            };
+            if ($problem) return back()->withErrors(['quantity' => $problem])->withInput();
+            $trackInventory = true;
+        }
         if ($trackInventory && empty($data['quantity'])) {
             return back()->withErrors(['quantity' => 'Enter the purchased quantity for a stock-tracked item.'])->withInput();
         }
@@ -266,7 +289,8 @@ class TransactionController extends Controller
         if (($data['payment_method'] ?? null) === 'cheque') {
             $data['cheque_number'] = trim((string) $r->validate(['cheque_number' => ['required', 'string', 'max:40']], ['cheque_number.required' => 'Enter the cheque number.'])['cheque_number']);
             if (($data['type'] ?? null) !== 'money_paid') return back()->withErrors(['payment_method' => 'A cheque can only be used to pay money out.'])->withInput();
-            if (! preg_match('/bank|i&m/i', (string) ($data['account'] ?? ''))) return back()->withErrors(['payment_method' => 'A cheque must be written on a bank account. Choose the bank account it is drawn on.'])->withInput();
+            $salaryWithdrawal = $data['transaction_category'] === 'staff_payment' && $data['entry_account'] === 'Salary Withdrawal';
+            if (! $salaryWithdrawal && ! preg_match('/bank|i&m/i', (string) ($data['account'] ?? ''))) return back()->withErrors(['payment_method' => 'A cheque must be written on a bank account. Choose the bank account it is drawn on.'])->withInput();
         }
         if ($data['transaction_category'] === 'staff_payment') {
             $data['counterparty'] = trim($r->validate(['counterparty' => ['required', 'string', 'max:160']])['counterparty']);
@@ -315,7 +339,12 @@ class TransactionController extends Controller
             return back()->withErrors(['amount' => 'Enter the amount, or enter quantity and unit price.'])->withInput();
         } if (($data['payment_method'] ?? null) === 'in_kind') {
             $data['account'] = 'In-kind / Barter Clearing';
-        } if (in_array($data['type'], ['money_received', 'money_paid'], true) && empty($data['payment_method'])) {
+        }
+        // Payroll funding already moved this money out of the bank or cash account, so it leaves the holding account.
+        if ($data['transaction_category'] === 'staff_payment' && $data['entry_account'] === 'Salary Withdrawal') {
+            $data['account'] = PayrollSettlement::HOLDING_ACCOUNT;
+        }
+        if (in_array($data['type'], ['money_received', 'money_paid'], true) && empty($data['payment_method'])) {
             return back()->withErrors(['payment_method' => 'Choose how the money moved.'])->withInput();
         } if (in_array($data['type'], ['transfer', 'journal'], true) && empty($data['counterparty'])) {
             return back()->withErrors(['counterparty' => 'Choose the destination or offset account.'])->withInput();
@@ -354,7 +383,12 @@ class TransactionController extends Controller
         $data['construction_project_id'] = $project['construction_project_id'] ?? null;
         $data['construction_worker_id'] = $data['construction_project_id'] ? ($project['construction_worker_id'] ?? null) : null;
         try {
-            DB::transaction(function () use ($data, $r, $kind, $payKind, $trackInventory, $inventory) {
+            DB::transaction(function () use ($data, $r, $kind, $payKind, $trackInventory, $inventory, $litterOrder) {
+                if ($litterOrder) {
+                    // Checked again under a lock, so two people cannot buy the same bags.
+                    $locked = DB::table('litter_orders')->where('id', $litterOrder->id)->where('status', 'approved')->lockForUpdate()->first();
+                    if (! $locked || (float) $data['quantity'] > NewLitter::leftToBuy($locked)) throw new \RuntimeException('This new litter order has just changed. Open it again from the Litter page.');
+                }
                 $transaction = FinancialTransaction::create($data + ['recorded_by' => $r->user()->id]);
                 if ($data['transaction_category'] === 'staff_payment' && $data['entry_account'] === 'Salary Withdrawal') {
                     $employee = Employee::active()->get()->first(fn (Employee $employee) => strcasecmp($employee->fullName(), $data['counterparty']) === 0);
@@ -372,13 +406,17 @@ class TransactionController extends Controller
                         if ($remaining <= 0) break;
                         $lineBalance = (float) $line->wallet_credited - (float) $line->wallet_withdrawn;
                         $allocated = min($remaining, $lineBalance);
-                        StaffSalaryWalletTransaction::create(['employee_id'=>$employee->id,'payroll_run_id'=>$line->payroll_run_id,'payroll_line_id'=>$line->id,'type'=>'withdrawal','amount'=>$allocated,'transaction_date'=>$data['transaction_date'],'company_account'=>$data['account'],'payment_method'=>$data['payment_method'],'reference'=>$data['reference'],'notes'=>$data['description'],'recorded_by'=>$r->user()->id]);
-                        $withdrawn = (float) $line->wallet_withdrawn + $allocated;
-                        $line->update(['wallet_withdrawn'=>$withdrawn,'payment_status'=>$withdrawn >= (float) $line->wallet_credited ? 'cleared' : 'partly_withdrawn']);
-                        $remaining -= $allocated;
+                        app(PayrollSettlement::class)->withdraw($line, $allocated, ['transaction_date'=>$data['transaction_date'],'payment_method'=>$data['payment_method'],'reference'=>$data['reference'],'notes'=>$data['description'],'recorded_by'=>$r->user()->id]);
+                        $remaining = round($remaining - $allocated, 2);
                     }
+                    PayrollRun::whereIn('id', $salaryLines->pluck('payroll_run_id')->unique())->get()
+                        ->each(fn (PayrollRun $run) => app(PayrollSettlement::class)->refreshStatus($run, $r->user()->id));
                 }
-                if ($trackInventory) {
+                if ($litterOrder) {
+                    $item = NewLitter::item($litterOrder->litter_type, $r->user()->id);
+                    InventoryMovement::create(['inventory_item_id' => $item->id, 'inventory_store_id' => $item->inventory_store_id, 'litter_order_id' => $litterOrder->id, 'financial_transaction_id' => $transaction->id, 'movement_date' => $data['transaction_date'], 'movement_type' => 'received', 'receipt_status' => 'pending', 'location' => $item->default_location, 'quantity' => $data['quantity'], 'unit_cost' => round((float) $data['amount'] / (float) $data['quantity'], 2), 'total_cost' => $data['amount'], 'supplier_or_recipient' => $data['counterparty'], 'reference' => $data['reference'], 'notes' => $data['description'], 'recorded_by' => $r->user()->id]);
+                    app(\App\Services\CommunicationService::class)->toRole('store-keeper', 'New litter on the way: '.NewLitter::number($litterOrder->id), number_format((float) $data['quantity']).' bags were bought from '.$data['counterparty'].'. Count them when they arrive and confirm.', $r->user()->id, route('litter.new', [], false));
+                } elseif ($trackInventory) {
                     $itemName = $data['sub_account'] ?: $data['entry_account'];
                     $code = 'AUTO-'.strtoupper(substr(hash('sha256', strtolower($data['entry_account'].'|'.$itemName.'|'.$inventory['inventory_unit'])), 0, 10));
                     $item = InventoryItem::firstOrCreate(['code' => $code], ['inventory_store_id'=>$inventory['inventory_store_id'],'name' => $itemName, 'category' => strtolower($data['entry_account']), 'unit' => $inventory['inventory_unit'], 'reorder_level' => 0, 'default_location' => $inventory['inventory_location'], 'notes' => 'Created automatically from Finance Data Entry.', 'created_by' => $r->user()->id]);
@@ -393,6 +431,11 @@ class TransactionController extends Controller
                     }$due->amount_paid += (float) $data['amount'];
                     $due->status = (float) $due->amount_paid >= (float) $due->amount ? 'paid' : 'open';
                     $due->save();
+                    // The sale behind this invoice is paid down too, so Sales cannot collect the same money again.
+                    if ($due->invoice_number && $sale = \App\Models\Sale::where('invoice_number', $due->invoice_number)->where('status', '!=', 'void')->lockForUpdate()->first()) {
+                        $saleBalance = max(0, round((float) $sale->balance - (float) $data['amount'], 2));
+                        $sale->update(['amount_paid' => round((float) $sale->amount_paid + (float) $data['amount'], 2), 'balance' => $saleBalance, 'status' => $saleBalance <= 0 ? 'paid' : 'partly_paid']);
+                    }
                     ReceivablePayment::create(['receivable_id' => $due->id, 'received_date' => $data['transaction_date'], 'amount' => $data['amount'], 'farm_account' => $data['account'], 'payment_method' => $data['payment_method'], 'reference' => $data['reference'], 'recorded_by' => $r->user()->id]);
                 } elseif ($kind === 'customer_prepayment') {
                     $customer = SalesCustomer::whereRaw('lower(name) = ?', [mb_strtolower($data['counterparty'])])->firstOrFail();
@@ -432,20 +475,7 @@ class TransactionController extends Controller
         $date = $data['reversal_date'] ?? now()->toDateString();
 
         DB::transaction(function () use ($transaction, $data, $date, $r) {
-            $reversal = FinancialTransaction::create(collect($transaction->getAttributes())
-                ->only(['type', 'transaction_category', 'account_group', 'entry_account', 'sub_account', 'finance_account_id', 'department_id', 'cost_centre', 'account', 'counterparty', 'recipient_account', 'payment_method'])
-                ->all() + [
-                    'transaction_date' => $date,
-                    'amount' => -1 * (float) $transaction->amount,
-                    'quantity' => $transaction->quantity !== null ? -1 * (float) $transaction->quantity : null,
-                    'unit_price' => $transaction->unit_price,
-                    'reference' => mb_substr('REV-'.($transaction->reference ?: $transaction->id), 0, 80),
-                    'description' => mb_substr('Reversal of entry #'.$transaction->id.': '.$data['reversal_reason'], 0, 1000),
-                    'recorded_by' => $r->user()->id,
-                    'source' => 'reversal',
-                    'reversal_of_id' => $transaction->id,
-                ]);
-            $transaction->update(['reversed_at' => now(), 'reversed_by' => $r->user()->id, 'reversal_reason' => $data['reversal_reason']]);
+            $reversal = $transaction->reverseEntry($data['reversal_reason'], $r->user()->id, $date);
             AuditLog::record('financial_transaction_reversed', $transaction, 'Entry #'.$transaction->id.' reversed by #'.$reversal->id, ['amount' => $transaction->amount], ['reversal_id' => $reversal->id, 'reason' => $data['reversal_reason']], 'transactions');
         });
 
@@ -499,7 +529,8 @@ class TransactionController extends Controller
             $query->whereIn('account', $accounts)
                 ->orWhere(fn ($transfer) => $transfer->where('type', 'transfer')->whereIn('counterparty', $accounts))
                 ->orWhere('payment_method', 'cash');
-        })->orderBy('transaction_date')->orderBy('id')->get();
+        })->where(fn ($query) => $query->whereNull('account')->orWhere('account', '!=', PayrollSettlement::HOLDING_ACCOUNT)) // funding already took this cash out
+            ->orderBy('transaction_date')->orderBy('id')->get();
 
         // Same movement rules as the Bank Book: transfers move cash between accounts, so they count too.
         $movements = collect();
@@ -600,7 +631,7 @@ class TransactionController extends Controller
             ? DB::table('finance_payment_accounts')->where('kind','bank')->where('is_active',true)->orderBy('name')->pluck('name')
             : collect(['Centenary Bank - Sales','Centenary Bank - Operations','Centenary Bank - Garden']);
         $accounts=$accounts->unique()->values();$selected=$r->string('account')->trim()->toString() ?: null;
-        $transactions=FinancialTransaction::with('recorder')->where(function($query)use($accounts){$query->whereIn('account',$accounts)->orWhere(fn($transfer)=>$transfer->where('type','transfer')->whereIn('counterparty',$accounts))->orWhere('payment_method','bank');})->orderBy('transaction_date')->orderBy('id')->get();
+        $transactions=FinancialTransaction::with('recorder')->where(function($query)use($accounts){$query->whereIn('account',$accounts)->orWhere(fn($transfer)=>$transfer->where('type','transfer')->whereIn('counterparty',$accounts))->orWhere('payment_method','bank');})->where(fn($query)=>$query->whereNull('account')->orWhere('account','!=',PayrollSettlement::HOLDING_ACCOUNT))->orderBy('transaction_date')->orderBy('id')->get();
         $movements=collect();
         foreach($transactions as $transaction){
             $amount=(float)$transaction->amount;$source=(string)$transaction->account;$destination=(string)$transaction->counterparty;

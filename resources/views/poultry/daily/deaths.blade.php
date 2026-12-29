@@ -21,7 +21,7 @@
 --}}
 
 {{-- Just a Back button: the screen name and batch line were removed at the user's request. --}}
-<div class="entry-head entry-head--back"><a class="btn btn--quiet btn--inline entry-back" href="{{ request('from') === 'monitor' ? route('monitor.health', 'deaths') : route('daily.index') }}">&larr; Back</a></div>
+<div class="entry-head entry-head--back"><a class="btn btn--quiet btn--inline entry-back" href="{{ request('from') === 'monitor' ? route('monitor.health', 'deaths') : route('daily.index', ['house' => $selectedHouse->id]) }}">&larr; Back</a></div>
 
 @if ($errors->any())
     <div class="notice notice--alarm">{{ $errors->first() }}</div>

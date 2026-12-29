@@ -1,18 +1,29 @@
 @extends('layouts.app')
-@section('title', $title)
+@section('title', $screen === 'audit' && $user->isSystemAdministrator() ? 'Audit trail' : $title)
 @section('content')
+@php $systemAudit = $screen === 'audit' && $user->isSystemAdministrator(); @endphp
 <div class="page-head">
-    <h2>{{ $title }}</h2>
-    <p>Finance administration and control settings.</p>
+    @if($systemAudit)<p class="eyebrow">Accountability</p>@endif
+    <h2>{{ $systemAudit ? 'Audit trail' : $title }}</h2>
+    <p>{{ $systemAudit ? 'Who did what, and when, across the whole system.' : 'Finance administration and control settings.' }}</p>
 </div>
 
+@unless($systemAudit)
 <nav class="unit-tabs" aria-label="Finance setup sections">
 @foreach(['chart-of-accounts'=>'Accounts','finance-periods'=>'Periods','finance-accounts'=>'Cash & Banks','payment-methods'=>'Payment Methods','document-numbering'=>'Numbering','tax-settings'=>'Tax','budget-settings'=>'Budget','finance-imports'=>'Import','audit'=>'Audit Trail'] as $key=>$label)
     @if(auth()->user()->canAccess($key) || ($key==='audit' && auth()->user()->canAccess('audit')))<a class="{{ $screen===$key?'active':'' }}" href="{{ route('finance.admin.index',['screen'=>$key]) }}">{{ $label }}</a>@endif
 @endforeach
 </nav>
+@else
+<nav class="unit-tabs" aria-label="Show">
+@foreach(['' => 'All', 'access' => 'Sign-ins & accounts', 'work' => 'Farm & finance records'] as $key => $label)
+    <a class="{{ request('show', '') === $key ? 'active' : '' }}" href="{{ route('finance.admin.index', array_filter(['screen' => 'audit', 'show' => $key])) }}">{{ $label }}</a>
+@endforeach
+</nav>
+@endunless
 @if($screen==='audit')
 <form method="GET" action="{{ route('finance.admin.index', ['screen' => 'audit']) }}" class="card filter-row-card">
+    @if($systemAudit && request('show'))<input type="hidden" name="show" value="{{ request('show') }}">@endif
     <div class="filter-row">
         <div class="field"><label for="au-q">Search</label><input id="au-q" type="search" name="q" value="{{ request('q') }}" placeholder="e.g. SAL-0251, bill, Poultry"></div>
         <div class="field"><label for="au-from">From</label><input id="au-from" type="date" name="from" value="{{ request('from') }}"></div>

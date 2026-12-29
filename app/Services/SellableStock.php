@@ -153,7 +153,7 @@ class SellableStock
             DB::table('sale_lines')->join('sales', 'sales.id', '=', 'sale_lines.sale_id')->where('sale_lines.product_id', $product->id)->where('sales.status', '!=', 'void')
                 ->get(['sales.sale_date', 'sale_lines.unit', 'sale_lines.quantity'])
                 ->each(fn ($r) => $add($key, (string) $r->sale_date, 'sold', $inEggs($r->unit, $r->quantity), 'sold'));
-            DB::table('sales_returns')->join('sale_lines', 'sale_lines.id', '=', 'sales_returns.sale_line_id')->where('sale_lines.product_id', $product->id)
+            DB::table('sales_returns')->join('sale_lines', 'sale_lines.id', '=', 'sales_returns.sale_line_id')->join('sales', 'sales.id', '=', 'sale_lines.sale_id')->where('sales.status', '!=', 'void')->where('sale_lines.product_id', $product->id)
                 ->get(['sales_returns.returned_on', 'sale_lines.unit', 'sales_returns.quantity'])
                 ->each(fn ($r) => $add($key, (string) $r->returned_on, 'added', $inEggs($r->unit, $r->quantity), 'returned'));
         }
@@ -180,6 +180,8 @@ class SellableStock
             $add($key, (string) $group->acquired_on, 'added', (float) $group->initial_quantity, $group->source ?: 'registered');
             DB::table('livestock_production_records')->where('livestock_group_id', $group->id)->where('production_type', 'births')->get(['recorded_on', 'quantity'])
                 ->each(fn ($r) => $add($key, (string) $r->recorded_on, 'added', (float) $r->quantity, 'births'));
+            DB::table('livestock_production_records')->where('livestock_group_id', $group->id)->where('production_type', 'animal_sale')->get(['recorded_on', 'quantity'])
+                ->each(fn ($r) => $add($key, (string) $r->recorded_on, 'sold', (float) $r->quantity, 'sold'));
             DB::table('livestock_mortality_records')->where('livestock_group_id', $group->id)->get(['occurred_on', 'quantity'])
                 ->each(fn ($r) => $add($key, (string) $r->occurred_on, 'lost', (float) $r->quantity, 'died'));
         }
@@ -197,10 +199,15 @@ class SellableStock
                 ->where('farm_task_types.sale_product_id', $product->id)->where('farm_task_entries.verification_status', 'approved')
                 ->get(['farm_task_entries.done_on', 'farm_task_entries.quantity'])
                 ->each(fn ($r) => $add($key, (string) $r->done_on, 'added', (float) $r->quantity, 'collected'));
+            if ((int) $product->id === LitterStock::productId()) {
+                LitterStock::reports()->where('verification_status', 'approved')->get(['reported_on', 'quantity'])
+                    ->each(fn ($r) => $add($key, (string) $r->reported_on, 'added', (float) $r->quantity, 'collected'));
+                LitterStock::uses()->get(['used_on', 'bags'])->each(fn ($r) => $add($key, (string) $r->used_on, 'lost', (float) $r->bags, 'used by the farm'));
+            }
             DB::table('sale_lines')->join('sales', 'sales.id', '=', 'sale_lines.sale_id')->where('sale_lines.product_id', $product->id)->where('sales.status', '!=', 'void')
                 ->get(['sales.sale_date', 'sale_lines.quantity'])
                 ->each(fn ($r) => $add($key, (string) $r->sale_date, 'sold', (float) $r->quantity, 'sold'));
-            DB::table('sales_returns')->join('sale_lines', 'sale_lines.id', '=', 'sales_returns.sale_line_id')->where('sale_lines.product_id', $product->id)
+            DB::table('sales_returns')->join('sale_lines', 'sale_lines.id', '=', 'sales_returns.sale_line_id')->join('sales', 'sales.id', '=', 'sale_lines.sale_id')->where('sales.status', '!=', 'void')->where('sale_lines.product_id', $product->id)
                 ->get(['sales_returns.returned_on', 'sales_returns.quantity'])
                 ->each(fn ($r) => $add($key, (string) $r->returned_on, 'added', (float) $r->quantity, 'returned'));
         }

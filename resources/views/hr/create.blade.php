@@ -6,7 +6,7 @@
 
     <div class="page-head">
         <h2>Add employee</h2>
-        <p>Registering someone does not give them a login. That is a separate step.</p>
+        <p>Registering someone does not give them a login. That is a separate step. After saving, you record their room and what they were given.</p>
     </div>
 
     @if ($errors->any())
@@ -21,7 +21,7 @@
         @include('hr._form')
 
         <div class="form-actions">
-            <button type="submit" class="btn btn--inline">Save employee</button>
+            <button type="submit" class="btn btn--inline">Save and continue</button>
             <a class="btn btn--quiet btn--inline" href="{{ route('employees.index') }}">Cancel</a>
         </div>
     </form>

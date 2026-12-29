@@ -60,7 +60,7 @@ class ExecutiveController extends Controller
                 'rejected' => Approval::with(['decisionMaker', 'steps.decisionMaker'])->where('status', 'rejected')->latest('decided_at')->limit(15)->get(),
                 'communications' => DB::table('executive_communications')->latest()->limit(10)->get(),
             ],
-            'security' => User::with(['role', 'department'])->orderBy('name')->get(),
+            'security' => $this->accounts($request),
             'permissions' => [],
             'settings' => DB::table('settings')->orderBy('key')->get(),
             default => [],
@@ -134,15 +134,58 @@ class ExecutiveController extends Controller
             'password_expires_at' => null,
             'failed_login_attempts' => 0,
             'locked_until' => null,
-            'is_active' => true,
         ])->save();
 
         AuditLog::record('password_reset', $account,
             "System Administrator reset the password for '{$account->username}'.",
             null, ['account_id' => $account->id, 'account_role' => $account->role?->code], 'security');
 
-        return redirect()->route('executive.index', ['screen' => 'security'])
-            ->with('credentials', ['username' => $account->username, 'password' => $temporary]);
+        return redirect()->back(fallback: route('executive.index', ['screen' => 'security']))
+            ->with('credentials', ['username' => $account->username, 'password' => $temporary, 'disabled' => ! $account->is_active]);
+    }
+
+    /** Switch any login on or off, including one with no staff record. */
+    public function toggleAccount(Request $request, User $account): RedirectResponse
+    {
+        abort_unless($this->isSystemAdministrator($request), 403, 'Only the System Administrator can switch logins on or off here.');
+        abort_if($account->id === $request->user()->id, 403, 'You cannot disable your own account.');
+
+        // Someone who left or is suspended gets their login back only after HR's record says they are active.
+        $employee = $account->employee()->withTrashed()->first();
+        if (! $account->is_active && $employee && ($employee->trashed() || $employee->status !== 'active')) {
+            $message = $employee->fullName().' is '.($employee->status === 'suspended' ? 'suspended' : 'recorded as having left').'. Set their status to Active, then activate the login.';
+
+            return ($employee->trashed() ? redirect()->back(fallback: route('executive.index', ['screen' => 'security'])) : redirect()->route('employees.edit', $employee))
+                ->withErrors(['status' => $employee->trashed() ? $employee->fullName().' was removed from the staff register, so this login cannot be activated.' : $message]);
+        }
+
+        $account->forceFill(['is_active' => ! $account->is_active, 'failed_login_attempts' => 0, 'locked_until' => null])->save();
+        $state = $account->is_active ? 'enabled' : 'disabled';
+        AuditLog::record('account_'.$state, $account, "Account '{$account->username}' {$state}.", null, null, 'security');
+
+        return redirect()->back(fallback: route('executive.index', ['screen' => 'security']))
+            ->with('status', $account->displayName().($account->is_active ? ' can sign in again.' : ' can no longer sign in.'));
+    }
+
+    /** One page of logins, searched by name, username, staff number, role or department. */
+    private function accounts(Request $request): array
+    {
+        $term = trim((string) $request->string('q')->limit(80, ''));
+        $like = '%'.mb_strtolower($term).'%';
+        $has = fn (string ...$columns) => fn ($q) => $q->where(function ($q) use ($columns, $like) {
+            foreach ($columns as $column) $q->orWhereRaw("lower({$column}) like ?", [$like]);
+        });
+
+        return [
+            'term' => $term,
+            'counts' => ['active' => User::where('is_active', true)->count(), 'inactive' => User::where('is_active', false)->count(),
+                'never' => User::whereNull('last_login_at')->count(), 'roles' => User::whereNotNull('role_id')->distinct()->count('role_id')],
+            'accounts' => User::with(['role', 'roles', 'department', 'employee' => fn ($q) => $q->withTrashed()])
+                ->when($term !== '', fn ($q) => $q->where(fn ($q) => $q->where($has('name', 'username'))
+                    ->orWhereHas('role', $has('name'))->orWhereHas('department', $has('name'))
+                    ->orWhereHas('employee', fn ($q) => $q->withTrashed()->where($has('first_name', 'last_name', 'staff_no')))))
+                ->orderBy('name')->orderBy('id')->paginate(10)->withQueryString(),
+        ];
     }
 
     public function storeMessage(Request $request): RedirectResponse

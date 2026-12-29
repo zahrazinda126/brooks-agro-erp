@@ -11,6 +11,7 @@
     <link rel="preload" href="{{ asset('fonts/space-grotesk-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ asset('css/app.css') }}?v={{ filemtime(public_path('css/app.css')) }}">
     <link rel="stylesheet" href="{{ asset('css/farmhub.css') }}?v={{ filemtime(public_path('css/farmhub.css')) }}">
+    @if($user->isSystemAdministrator())<link rel="stylesheet" href="{{ asset('css/system-admin.css') }}?v={{ filemtime(public_path('css/system-admin.css')) }}">@endif
     {{-- Report footer on every printed page, from config/farm.php --}}
     <style>
         @media print {
@@ -28,7 +29,7 @@
     </style>
     @stack('styles')
 </head>
-<body>
+<body @class(['admin-look' => $user->isSystemAdministrator(), 'worker-look' => $user->isDataEntryOnly()])>
 
 @include('partials.icons')
 
@@ -52,6 +53,32 @@
 
     @unless ($plain)
         @include('partials.sidebar')
+        @php $closedPages = app(\App\Services\SystemSwitches::class)->closedPages(); @endphp
+        @if ($closedPages)
+            {{-- The server refuses switched-off areas (EnsureAreaOpen); this takes their links out of the menus and buttons.
+                 It runs before the script that builds the tabs and the bottom bar from the menu. --}}
+            <script>
+                (function () {
+                    var home = @json(rtrim((string) parse_url(url('/'), PHP_URL_PATH), '/').'/');
+                    var rule = function (list) {
+                        return list.map(function (p) { return new RegExp('^' + p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$'); });
+                    };
+                    var areas = @json($closedPages).map(function (a) { return { closed: rule(a.closed), open: rule(a.open) }; });
+                    var isClosed = function (link) {
+                        if (link.host !== location.host || !link.pathname.startsWith(home)) return false;
+                        var path = link.pathname.slice(home.length).replace(/\/$/, '');
+                        var hit = function (r) { return r.test(path); };
+                        return areas.some(function (a) { return a.closed.some(hit) && !a.open.some(hit); });
+                    };
+                    var prune = function (selector) {
+                        document.querySelectorAll(selector).forEach(function (link) { if (link.href && isClosed(link)) link.remove(); });
+                    };
+                    prune('#drawer a');
+                    Array.from(document.querySelectorAll('#drawer details')).reverse().forEach(function (d) { if (!d.querySelector('a')) d.remove(); });
+                    document.addEventListener('DOMContentLoaded', function () { prune('main a.btn, main nav a, .topbar a, .context-nav a, .bottom-nav a'); });
+                })();
+            </script>
+        @endif
     @endunless
 
     <header class="topbar">
@@ -82,7 +109,7 @@
 
         <a class="topbar-brand" href="{{ $plain ? route('daily.index') : route('dashboard') }}" aria-label="Brooks Agro Farm home">
             @if (! $plain && file_exists(public_path('images/logo.png')))<img src="{{ asset('images/logo.png') }}" alt="">@endif
-            <span><strong>BROOKS AGRO FARM</strong><small>Uganda · UGX</small></span>
+            <span><strong>{{ config('farm.name') }}</strong><small>Uganda · UGX</small></span>
         </a>
 
         <div class="topbar-title">
@@ -102,7 +129,7 @@
             </a>
             @if($user->role?->code === 'poultry-attendant' || $user->roles()->where('code', 'poultry-attendant')->exists())
                 <a class="attendant-topbar-user" href="{{ route('account.edit') }}" aria-label="Account: {{ $user->displayName() }}">
-                    <span>{{ strtoupper(substr($user->firstName(), 0, 1)) }}</span><strong>{{ $user->displayName() }}</strong><i aria-hidden="true"></i>
+                    <span>{{ strtoupper(substr($user->firstName(), 0, 1)) }}</span><strong>{{ $user->displayName() }}</strong>
                 </a>
             @endif
         @endif
@@ -164,7 +191,7 @@
             // A report header (x-report-header) only shows on paper, so it does not count as an on-screen title,
             // and neither does a page-head straight after it (app.css hides that one).
             $screenBody = preg_replace('/<header class="standard-report-head">.*?<\/header>\s*<div class="page-head[^"]*">/s', '', substr($pageBody, 0, 12000));
-            $hasOwnHead = preg_match('/page-head|report-letterhead|entry-head|-hero\b|attendant-hero|executive-workspace__head|"fd-head"|"dash__head"/', substr($screenBody, 0, 6000));
+            $hasOwnHead = preg_match('/page-head|report-letterhead|entry-head|-hero\b|att-head|executive-workspace__head|"fd-head"|"dash__head"/', substr($screenBody, 0, 6000));
         ?>
         {{-- Paper only: every printed screen carries the farm letterhead, a top strip and the logo watermark. --}}
         @include('partials.print-letterhead', ['title' => trim($__env->yieldContent('title', 'Report')), 'scope' => null, 'period' => null, 'class' => 'print-letterhead--page'])
@@ -242,7 +269,8 @@
             if (!drawer || !bar || !title || !links) return;
 
             /* Report centre (Farm Hub "Reports"): one place listing every report, straight after Dashboard. */
-            var dashboardLink = drawer.querySelector('a.nav-link[href$="/dashboard"]');
+            {{-- The administrator's short menu already lists these. --}}
+            var dashboardLink = drawer.querySelector('.admin-nav') ? null : drawer.querySelector('a.nav-link[href$="/dashboard"]');
             if (dashboardLink && @json(count(\App\Http\Controllers\ReportCentreController::reportsFor($user)) > 0)) {
                 var centre = document.createElement('a');
                 centre.className = 'nav-link';
@@ -357,7 +385,9 @@
                 var sectionTab = document.createElement('a');
                 sectionTab.className = 'nav-link context-nav__section';
                 sectionTab.href = overviewUrl(label, section);
-                sectionTab.textContent = label;
+                /* The page title already carries the section's name. */
+                sectionTab.textContent = 'Overview';
+                sectionTab.setAttribute('aria-label', label + ' overview');
                 var onOverview = overviewPage && overviewPage.dataset.sectionOverview === slugOf(label);
                 if (onOverview) sectionTab.setAttribute('aria-current', 'page');
                 links.appendChild(sectionTab);
@@ -473,7 +503,7 @@
 
             /* Bottom bar on phones: the first four places in this person's menu, then More. */
             var places = [];
-            drawer.querySelectorAll(':scope > a.nav-link:not(.nav-link--supplementary), .hr-nav > a.nav-link, details.hr-nav-section, details.nav-group').forEach(function (item) {
+            drawer.querySelectorAll(':scope > a.nav-link:not(.nav-link--supplementary), .admin-nav > a.nav-link, .hr-nav > a.nav-link, details.hr-nav-section, details.nav-group').forEach(function (item) {
                 if (places.length >= 4) return;
                 if (item.tagName === 'DETAILS') {
                     var label = labelOf(item.querySelector(':scope > summary'));

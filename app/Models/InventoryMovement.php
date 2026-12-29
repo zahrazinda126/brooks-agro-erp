@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class InventoryMovement extends Model
 {
-    protected $fillable = ['inventory_item_id', 'inventory_store_id', 'employee_id', 'inventory_batch_id', 'inventory_request_id', 'adjustment_reason', 'poultry_house_id', 'construction_project_id', 'financial_transaction_id', 'movement_date', 'movement_type', 'receipt_status', 'location', 'quantity', 'unit_cost', 'total_cost', 'supplier_or_recipient', 'reference', 'notes', 'recorded_by', 'confirmed_by', 'confirmed_at'];
+    protected $fillable = ['inventory_item_id', 'inventory_store_id', 'employee_id', 'inventory_batch_id', 'inventory_request_id', 'adjustment_reason', 'poultry_house_id', 'construction_project_id', 'financial_transaction_id', 'litter_order_id', 'movement_date', 'movement_type', 'receipt_status', 'location', 'quantity', 'unit_cost', 'total_cost', 'supplier_or_recipient', 'reference', 'notes', 'recorded_by', 'confirmed_by', 'confirmed_at'];
 
     protected function casts(): array
     {
@@ -21,7 +21,7 @@ class InventoryMovement extends Model
 
     public function employee(): BelongsTo
     {
-        return $this->belongsTo(Employee::class);
+        return $this->belongsTo(Employee::class)->withTrashed();
     }
 
     public function recorder(): BelongsTo

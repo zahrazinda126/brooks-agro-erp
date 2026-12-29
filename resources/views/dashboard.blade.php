@@ -9,7 +9,7 @@
     $financeOnly = in_array('finance-dashboard', $panels, true);
     $productionOnly = count($panels) === 1 && in_array('production-overview', $panels, true);
 @endphp
-@unless($financeOnly || $productionOnly)
+@unless($financeOnly || $productionOnly || in_array($panels, [['system'], ['hr-dashboard']], true))
 <div class="page-head">
     <h2>{{ $greeting }}, {{ $user->firstName() }}</h2>
     <p>{{ now()->format('l, j F Y') }} &middot; {{ $user->roleSummary() }}</p>
@@ -20,23 +20,10 @@
 
 @foreach ($panels as $panel)
 
-    @if ($panel === 'hr-dashboard')
-        @php
-            $hr = $data['hrDashboard'];
-        @endphp
-        <section class="hr-dashboard">
-            <div class="hr-hero"><div><span class="finance-panel-kicker">People & welfare</span><h3>HR workspace</h3><p>Keep staff records complete, prepare payroll, follow contracts, welfare and employee matters from one place.</p></div><a class="btn" href="{{ route('employees.create') }}">Add worker</a></div>
-            <div class="hr-kpis">
-                <article><span>&#128101;</span><div><small>Active workers</small><strong>{{ $hr['active'] }}</strong><em>{{ $hr['permanent'] }} permanent &middot; {{ $hr['casual'] }} casual</em></div></article>
-                <article><span>UGX</span><div><small>Net payroll this month</small><strong>{{ number_format($hr['monthlyPayroll']) }}</strong><em>{{ $hr['payrollPending'] }} awaiting approval</em></div></article>
-                <article><span>&#9203;</span><div><small>Contracts ending</small><strong>{{ $hr['endingSoon'] }}</strong><em>Within the next 30 days</em></div></article>
-                <article><span>!</span><div><small>Needs attention</small><strong>{{ $hr['withoutLogin'] + $hr['pendingDeductions'] }}</strong><em>{{ $hr['withoutLogin'] }} without login &middot; {{ $hr['pendingDeductions'] }} deductions</em></div></article>
-            </div>
-            <div class="hr-work-grid">
-                <section class="exec-panel"><div class="section-heading"><div><p class="card-label">Staff register</p><h3>Recently added workers</h3></div><a href="{{ route('employees.index') }}">View all &rarr;</a></div><div class="hr-staff-list">@forelse($hr['recentStaff'] as $employee)<a href="{{ route('employees.show',$employee) }}"><span>{{ strtoupper(substr($employee->first_name,0,1).substr($employee->last_name,0,1)) }}</span><div><strong>{{ $employee->fullName() }}</strong><small>{{ $employee->job_title ?: ($employee->role?->name ?? 'Role not assigned') }} &middot; {{ $employee->department?->name ?? 'No department' }}</small></div><em>{{ Str::headline($employee->employment_type) }}</em></a>@empty<p class="muted">No workers have been registered.</p>@endforelse</div></section>
-                <aside class="hr-actions"><section class="exec-panel"><p class="card-label">Payroll cycle</p><h3>{{ $hr['latestPayroll']?->payroll_number ?? 'No payroll yet' }}</h3>@if($hr['latestPayroll'])<p class="muted">{{ $hr['latestPayroll']->period_start->format('d M') }} &ndash; {{ $hr['latestPayroll']->period_end->format('d M Y') }} &middot; {{ Str::headline($hr['latestPayroll']->status) }}</p><strong class="hr-pay-total">@money($hr['latestPayroll']->net_total)</strong>@else<p class="muted">Generate the first payroll when staff pay details are ready.</p>@endif<a class="btn btn--inline" href="{{ route('payroll.index') }}">Open payroll</a></section><section class="exec-panel"><p class="card-label">Common HR work</p><div class="hr-quick-links"><a href="{{ route('hr.kpis.index') }}">HR dashboard & KPIs</a><a href="{{ route('hr.performance.index') }}">Performance records</a><a href="{{ route('hr.welfare-budget.index') }}">Staff welfare budget</a><a href="{{ route('communications.index') }}">Messages</a></div></section></aside>
-            </div>
-        </section>
+    @if ($panel === 'system')
+        @include('partials.system-dashboard')
+    @elseif ($panel === 'hr-dashboard')
+        @include('partials.hr-dashboard', ['hr' => $data['hrDashboard']])
     @elseif ($panel === 'finance-dashboard')
         @include('partials.finance-dashboard', ['f' => $data['financeDashboard']])
     @elseif ($panel === 'production-overview')

@@ -72,7 +72,7 @@ $workerName = $user->firstName();
 </section>@endif
 
 {{-- Unit jump links only when there is more than one unit to jump between. --}}
-@if($visibleFarmUnits->count() > 1)<div class="unit-tabs" style="margin-bottom:1.5rem">@if($visibleFarmUnits->contains('poultry'))<a href="#poultry">&#x1F414; Poultry</a>@endif @if($visibleFarmUnits->contains('goats'))<a href="#goats">&#x1F410; Goats</a>@endif @if($visibleFarmUnits->contains('rabbits'))<a href="#rabbits">&#x1F407; Rabbits</a>@endif @if($visibleFarmUnits->contains('dogs'))<a href="#dogs">&#x1F415; Dogs</a>@endif @if($visibleFarmUnits->contains('garden'))<a href="#garden">&#x1F331; Kituntu Garden</a>@endif</div>@endif
+@if($visibleFarmUnits->count() > 1)<div class="unit-tabs" style="margin-bottom:1.5rem">@if($visibleFarmUnits->contains('poultry'))<a href="#poultry">&#x1F414; Poultry</a>@endif @if($visibleFarmUnits->contains('goats'))<a href="#goats">&#x1F410; Goats</a>@endif @if($visibleFarmUnits->contains('rabbits'))<a href="#rabbits">&#x1F407; Rabbits</a>@endif @if($visibleFarmUnits->contains('dogs'))<a href="#dogs">&#x1F415; Dogs</a>@endif @if($visibleFarmUnits->contains('garden'))<a href="#garden">&#x1F331; Garden</a>@endif</div>@endif
 @php
     // Farm workers see each button in English and Luganda.
     $say = fn (string $en, string $lg) => $user->isDataEntryOnly() ? $en.' / '.$lg : $en;
@@ -256,7 +256,7 @@ $workerName = $user->firstName();
 @endforelse
 @endforeach
 
-@if($visibleFarmUnits->contains('garden'))<div id="garden" class="page-head u-mt-32"><h2>&#x1F331; Kituntu Garden</h2><p>Record inputs, field activity, harvests and crop losses.</p></div>
+@if($visibleFarmUnits->contains('garden'))<div id="garden" class="page-head u-mt-32"><h2>&#x1F331; Garden</h2><p>Record inputs, field activity, harvests and crop losses.</p></div>
 <section class="flock"><div class="flock-head"><h3>Garden work</h3><p>{{ $gardenActivity }} record{{ $gardenActivity===1?'':'s' }} entered today</p></div><div class="jobs">
 @foreach([['view'=>'inputs','label'=>'Inputs & Irrigation','icon'=>'grain'],['view'=>'activity','label'=>'Field Activity','icon'=>'wrench'],['view'=>'production','label'=>'Harvest','icon'=>'egg'],['type'=>'loss','label'=>'Crop Loss','icon'=>'vet']] as $action)
 <a class="job" href="{{ route('operations.units.index',array_filter(['unit'=>'garden','view'=>$action['view']??null,'type'=>$action['type']??null])) }}"><svg class="job-icon" aria-hidden="true"><use href="#i-{{ $action['icon'] }}"></use></svg><span class="job-label">{{ $action['label'] }}</span><span class="job-state">Tap to enter</span></a>

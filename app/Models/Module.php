@@ -150,7 +150,8 @@ class Module extends Model
     /** Module key => [route name, parameters] for modules served by a screen built under another name. */
     private const EXISTING_SCREENS = [
         'dashboard' => ['dashboard'],
-        // People: HR record screens
+        // People: the staff register, then the HR record screens
+        'hr' => ['employees.index'],
         'attendance' => ['hr.records.index', ['module' => 'attendance']],
         'leave' => ['hr.records.index', ['module' => 'leave']],
         'overtime' => ['hr.records.index', ['module' => 'overtime']],
@@ -161,7 +162,7 @@ class Module extends Model
         'employee-medical' => ['hr.records.index', ['module' => 'employee-medical']],
         'advances' => ['hr.records.index', ['module' => 'advances']],
         'loans' => ['hr.records.index', ['module' => 'advances']],
-        'my-performance' => ['hr.performance.index'],
+        'my-performance' => ['poultry.performance.index'],
         // Daily work and livestock
         'my-tasks' => ['daily.index'],
         'pen-cleaning' => ['daily.index'],
